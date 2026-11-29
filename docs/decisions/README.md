@@ -1,0 +1,25 @@
+# Decision notes
+
+Numbered, immutable records of architecture and design decisions. To change a decision, add a new note that supersedes the old one and mark the old one "Superseded by NNNN"; do not rewrite history.
+
+These are called decision notes, not ADRs, because in this project "ADR" means the NOCFort ADR agent decision record format.
+
+| # | Title | Status |
+| --- | --- | --- |
+| [0001](0001-language-and-repository-layout.md) | Go, one repository, and where decisions live | Accepted |
+
+## Template
+
+```markdown
+# NNNN. Title
+
+Status: Proposed | Accepted | Superseded by NNNN
+Date: YYYY-MM-DD
+
+## Context
+## Decision
+## Consequences
+## Alternatives considered
+```
+
+Feature design notes also cover: users, scope and non-goals, data flow and trust boundaries, data classification (C0-C3), threat model, failure modes, performance budget, test plan, and rollback.

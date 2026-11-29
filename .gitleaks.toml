@@ -1,0 +1,6 @@
+# Secret scanning (framework 2.4). Uses gitleaks' default rules.
+# Add an allowlist entry only for synthetic fixtures, with a comment saying why.
+title = "pansophical gitleaks config"
+
+[extend]
+useDefault = true

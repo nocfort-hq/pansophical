@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an improvement
+labels: ["type: feature", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pansophical does three things: **record** what an agent did, **report** it, and **replay** it against rules.
+        It does not block actions, run a server or dashboard, or send data anywhere. Requests outside that are closed as out of scope.
+  - type: dropdown
+    id: verb
+    attributes:
+      label: Which part does this serve?
+      options: [record, report, replay, verify, install or docs]
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem you are trying to solve
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like to happen
