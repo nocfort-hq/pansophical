@@ -1,0 +1,31 @@
+# Run once per clone: pre-commit install --hook-type pre-commit --hook-type commit-msg
+# Uses tools installed by the Mac setup guide (gofmt, golangci-lint, gitleaks, actionlint).
+repos:
+  - repo: local
+    hooks:
+      - id: gofmt
+        name: gofmt
+        entry: sh -c 'out=$(gofmt -l "$@"); [ -z "$out" ] || { echo "Run gofmt -w on:"; echo "$out"; exit 1; }' --
+        language: system
+        types: [go]
+      - id: golangci-lint
+        name: golangci-lint
+        entry: golangci-lint run --new-from-rev HEAD
+        language: system
+        types: [go]
+        pass_filenames: false
+      - id: gitleaks
+        name: gitleaks (staged changes)
+        entry: gitleaks git --pre-commit --staged --redact --no-banner
+        language: system
+        pass_filenames: false
+      - id: actionlint
+        name: actionlint
+        entry: actionlint
+        language: system
+        files: ^\.github/workflows/
+      - id: dco-signoff
+        name: DCO sign-off present
+        entry: sh -c 'grep -q "^Signed-off-by: " "$1" || { echo "Missing Signed-off-by. Commit with git commit -s"; exit 1; }' --
+        language: system
+        stages: [commit-msg]

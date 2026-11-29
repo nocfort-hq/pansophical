@@ -32,3 +32,35 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# --- Pansophical additions ---
+# Build output
+/dist/
+/pansophical
+
+# Local recordings: never commit recorded agent traffic
+.pansophical/
+*.session/
+report.html
+# Recordings are JSONL; real test vectors live under testdata/ and are allowed
+*.jsonl
+!**/testdata/**/*.jsonl
+
+# Secrets and keys (gitleaks also blocks these)
+.env.*
+*.pem
+*.key
+*.p12
+id_ed25519*
+cosign.key
+
+# Report tests
+node_modules/
+playwright-report/
+test-results/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
+*.swp

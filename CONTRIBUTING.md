@@ -1,0 +1,54 @@
+# Contributing to Pansophical
+
+Thanks for helping. Pansophical is small on purpose: it **records**, **reports** and **replays**. Please read the non-goals in the [README](README.md) before proposing a feature.
+
+## Ground rules
+
+- **DCO sign-off on every commit.** Use `git commit -s`. By signing off you certify the [Developer Certificate of Origin](https://developercertificate.org/). The DCO check blocks pull requests with unsigned commits.
+- **Conventional Commits** for pull request titles: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`. We squash-merge, so the title becomes the commit.
+- **Design note first** for anything beyond a bug fix: add `docs/decisions/NNNN-short-title.md` (see [docs/decisions](docs/decisions/README.md)) in the PR or before it.
+- **Small pull requests**, ideally under 400 changed lines.
+- **No secrets or real personal data** anywhere, including tests and fixtures. Use synthetic data with fixed seeds.
+- **Standalone always.** Nothing may require a NOCFort account, key, network call or paid feature.
+
+## Development setup
+
+Tool versions used by the maintainers (November 2026):
+
+| Tool | Version |
+| --- | --- |
+| Go | 1.27.4 (pinned by `toolchain` in `go.mod`; Go downloads it automatically) |
+| golangci-lint | 2.15.0 |
+| gitleaks | 8.30.1 |
+| pre-commit | 4.7.0 |
+| govulncheck, actionlint | pinned as Go tools in `go.mod`: `go tool govulncheck`, `go tool actionlint` |
+
+```bash
+git clone git@github.com:nocfort-hq/pansophical.git
+cd pansophical
+pre-commit install --hook-type pre-commit --hook-type commit-msg
+```
+
+## Checks to run before you push
+
+```bash
+go build ./...
+go test -race ./...
+golangci-lint run
+go tool govulncheck ./...
+go tool actionlint          # if you changed workflows
+gitleaks git --redact       # secret scan
+```
+
+CI runs the same checks on Linux, macOS and Windows. All must pass before merge.
+
+## Tests
+
+- Every package has tests; Go tests are table-driven.
+- Test names state the behaviour, for example `denies_refund_over_limit_when_encoded_in_base64`.
+- Every bug fix includes a test that fails before the fix.
+- Tests are deterministic: fixed seeds, injected clocks, no sleeps, no live third-party calls in CI.
+
+## Reporting security issues
+
+Never in a public issue. See [SECURITY.md](SECURITY.md).

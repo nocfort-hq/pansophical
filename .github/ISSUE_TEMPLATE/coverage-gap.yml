@@ -1,0 +1,24 @@
+name: Coverage gap
+description: My agent's calls are not recorded, or only partly
+labels: ["coverage-gap", "needs-triage"]
+body:
+  - type: input
+    id: sdk
+    attributes:
+      label: SDK or framework and version
+      placeholder: e.g. LangChain4j 1.22, Vercel AI SDK 7.0
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Model provider or MCP transport
+      placeholder: e.g. Gemini native API, MCP over WebSocket
+    validations:
+      required: true
+  - type: textarea
+    id: missing
+    attributes:
+      label: What was missing from the recording
+    validations:
+      required: true
