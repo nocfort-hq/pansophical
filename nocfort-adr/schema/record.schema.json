@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nocfort-hq/pansophical/blob/main/nocfort-adr/schema/record.schema.json",
+  "title": "NOCFort ADR record, v0.1 (draft)",
+  "description": "One record of a NOCFort ADR chain. Non-normative helper for other languages: SPEC.md is the authority. JSON Schema cannot express every rule (integer range, no duplicate names, hash and signature checks, chain rules), so a schema-valid record is not necessarily a valid record.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "id", "chain_id", "seq", "ts", "type", "producer", "prev_hash", "alg", "kid", "hash", "sig"],
+  "properties": {
+    "v": { "const": "nocfort-adr/0.1" },
+    "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "chain_id": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$" },
+    "seq": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "ts": { "$ref": "#/$defs/time" },
+    "type": { "type": "string", "maxLength": 128, "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)*$" },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "verified"],
+      "properties": {
+        "type": { "enum": ["agent", "user", "service", "process", "model"] },
+        "id": { "$ref": "#/$defs/id" },
+        "verified": { "type": "boolean" }
+      }
+    },
+    "on_behalf_of": { "$ref": "#/$defs/identity" },
+    "tenant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "end_customer": { "$ref": "#/$defs/id" }
+      }
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["model_call", "tool_call", "tool_list", "retrieval", "process", "other"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "target": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "args_raw_hash": { "$ref": "#/$defs/hash" },
+        "args_decoded_hash": { "$ref": "#/$defs/hash" },
+        "args_redacted": { "type": "object" }
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome"],
+      "properties": {
+        "outcome": { "enum": ["observed", "allow", "deny", "approval", "sandbox", "error"] },
+        "reason": { "type": "string", "maxLength": 4096 },
+        "policy_version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "policy_layer": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approver": { "$ref": "#/$defs/identity" }
+      }
+    },
+    "context": {
+      "description": "What the agent read before it acted. IDs and hashes only: there is no text field.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_type", "source_id"],
+        "properties": {
+          "source_type": { "enum": ["document", "chunk", "vector", "graph_node", "graph_edge", "memory", "web", "tool_result", "other"] },
+          "source_id": { "$ref": "#/$defs/id" },
+          "item_id": { "$ref": "#/$defs/id" },
+          "content_hash": { "$ref": "#/$defs/hash" },
+          "trust": { "enum": ["trusted", "untrusted", "unknown"] },
+          "pii": { "type": "array", "items": { "$ref": "#/$defs/pii" } },
+          "retrieved_at": { "$ref": "#/$defs/time" }
+        }
+      }
+    },
+    "blobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "hash", "size"],
+        "properties": {
+          "role": { "enum": ["request", "response", "stdout", "stderr", "other"] },
+          "hash": { "$ref": "#/$defs/hash" },
+          "size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "media_type": { "type": "string", "minLength": 1, "maxLength": 255 }
+        }
+      }
+    },
+    "pii": { "type": "array", "items": { "$ref": "#/$defs/pii" } },
+    "correlation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trace_id": { "$ref": "#/$defs/short" },
+        "span_id": { "$ref": "#/$defs/short" },
+        "parent_id": { "$ref": "#/$defs/short" },
+        "request_id": { "$ref": "#/$defs/short" }
+      }
+    },
+    "body": { "type": "object" },
+    "prev_hash": { "$ref": "#/$defs/hash" },
+    "alg": { "type": "string", "minLength": 1, "maxLength": 32 },
+    "kid": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
+    "hash": { "$ref": "#/$defs/hash" },
+    "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+  },
+  "$defs": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "short": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "time": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$" },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "verified"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "verified": { "type": "boolean" }
+      }
+    },
+    "pii": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "count"],
+      "properties": {
+        "type": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "count": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      }
+    }
+  }
+}

@@ -5,13 +5,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        Pansophical does three things: **record** what an agent did, **report** it, and **replay** it against rules.
+        Pansophical does three things: **record** what an agent did, **report** it, and **verify** the record.
         It does not block actions, run a server or dashboard, or send data anywhere. Requests outside that are closed as out of scope.
   - type: dropdown
     id: verb
     attributes:
       label: Which part does this serve?
-      options: [record, report, replay, verify, install or docs]
+      options: [record, report, verify, install or docs]
     validations:
       required: true
   - type: textarea

@@ -7,6 +7,7 @@ These are called decision notes, not ADRs, because in this project "ADR" means t
 | # | Title | Status |
 | --- | --- | --- |
 | [0001](0001-language-and-repository-layout.md) | Go, one repository, and where decisions live | Accepted |
+| [0002](0002-nocfort-adr-record-format.md) | NOCFort ADR v0.1: record format, hash chain, signatures and verifier | Proposed |
 
 ## Template
 
