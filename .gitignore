@@ -45,6 +45,8 @@ report.html
 # Recordings are JSONL; real test vectors live under testdata/ and are allowed
 *.jsonl
 !**/testdata/**/*.jsonl
+# Published NOCFort ADR conformance vectors (synthetic, signed with public test keys)
+!nocfort-adr/testvectors/*.jsonl
 
 # Secrets and keys (gitleaks also blocks these)
 .env.*

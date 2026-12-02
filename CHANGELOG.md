@@ -6,4 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- NOCFort ADR v0.1 (draft): record format specification (`nocfort-adr/SPEC.md`) with the optional `context` field, a non-normative JSON Schema, and 21 published conformance test vectors.
+- Go library `nocfort-adr/adr`: chain writer with rotation into parts, gap and seal records; offline verifier that reports edited, deleted, inserted, reordered and cut-off records, wrong signers and format violations; Ed25519 key generation and PEM files. Standard library only.
+- `nocfort-adr keygen` and `nocfort-adr verify` commands.
 - Repository skeleton: `pansophical version`, CI (lint, tests on Linux, macOS and Windows, govulncheck, secret scanning), release workflow with signed artefacts, SBOMs and provenance, OpenSSF Scorecard, contribution and security policies.

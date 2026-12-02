@@ -1,0 +1,400 @@
+// Copyright 2026 The Pansophical Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package adr
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"flag"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Regenerate with: go test ./nocfort-adr/adr -run TestVectors -update
+var update = flag.Bool("update", false, "rewrite nocfort-adr/testvectors")
+
+const vectorsDir = "../testvectors"
+
+// Test-only keys. The seeds are derived from public strings so anyone can
+// reproduce the vectors; never use these keys for real records.
+const (
+	testKeySeedText  = "nocfort-adr test vector key 1 (public; never use for real records)"
+	otherKeySeedText = "nocfort-adr test vector key 2 (public; never use for real records)"
+)
+
+func seededKey(text string) ed25519.PrivateKey {
+	seed := sha256.Sum256([]byte(text))
+	return ed25519.NewKeyFromSeed(seed[:])
+}
+
+// fixedClock returns 2026-12-01T10:00:00Z and steps 1.5 s per call.
+func fixedClock() func() time.Time {
+	t := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	return func() time.Time {
+		now := t
+		t = t.Add(1500 * time.Millisecond)
+		return now
+	}
+}
+
+func vectorOptions() WriterOptions {
+	return WriterOptions{
+		Producer: Producer{Name: "nocfort-adr-testvectors", Version: "0.1.0"},
+		Clock:    fixedClock(),
+		Rand:     rand.NewChaCha8([32]byte{'n', 'o', 'c', 'f', 'o', 'r', 't'}),
+	}
+}
+
+func h(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return "sha256:" + hexString(sum[:])
+}
+
+func hexString(b []byte) string {
+	const digits = "0123456789abcdef"
+	out := make([]byte, 0, len(b)*2)
+	for _, c := range b {
+		out = append(out, digits[c>>4], digits[c&0x0f])
+	}
+	return string(out)
+}
+
+// Synthetic events: no real people, systems or data.
+func vectorEvents() []Event {
+	return []Event{
+		{
+			Type:        "example.model_call",
+			Actor:       &Actor{Type: "agent", ID: "refund-agent", Verified: false},
+			Action:      &Action{Kind: "model_call", Name: "chat.completions", Target: "api.example-llm.test"},
+			Decision:    &Decision{Outcome: "observed"},
+			Blobs:       []Blob{{Role: "request", Hash: h("request-1"), Size: 812, MediaType: "application/json"}, {Role: "response", Hash: h("response-1"), Size: 433, MediaType: "application/json"}},
+			PII:         []PIILabel{{Type: "email", Count: 1}},
+			Correlation: &Correlation{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", SpanID: "00f067aa0ba902b7"},
+			Body:        map[string]any{"provider": "example-llm", "model": "example-model-1", "tokens_in": 120, "tokens_out": 42, "latency_ms": 850, "temperature": "0.2"},
+		},
+		{
+			Type:       "example.tool_call",
+			Actor:      &Actor{Type: "agent", ID: "refund-agent", Verified: false},
+			OnBehalfOf: &Identity{ID: "user-42", Verified: false},
+			Tenant:     &Tenant{ID: "tenant-acme", EndCustomer: "customer-7"},
+			Action: &Action{
+				Kind: "tool_call", Name: "issue_refund", Target: "mcp:billing",
+				ArgsRawHash: h(`{"order_id":"ORD-1001","amount":"49.99"}`), ArgsDecodedHash: h(`{"order_id":"ORD-1001","amount":"49.99"}`),
+				ArgsRedacted: []byte(`{"amount":"49.99","email":"[EMAIL]","order_id":"ORD-1001"}`),
+			},
+			Decision: &Decision{Outcome: "observed"},
+			Context: []ContextItem{{
+				SourceType: "chunk", SourceID: "doc-refund-policy", ItemID: "chunk-3",
+				ContentHash: h("refund policy chunk 3"), Trust: "trusted", RetrievedAt: "2026-12-01T09:59:58Z",
+			}},
+		},
+		{
+			Type:     "example.decision",
+			Actor:    &Actor{Type: "agent", ID: "refund-agent", Verified: false},
+			Action:   &Action{Kind: "tool_call", Name: "delete_customer", Target: "mcp:crm"},
+			Decision: &Decision{Outcome: "deny", Reason: "delete needs approval", PolicyVersion: "rules-7", PolicyLayer: "end_customer"},
+		},
+	}
+}
+
+func writeChain(t *testing.T, key ed25519.PrivateKey) []byte {
+	t.Helper()
+	s, err := NewEd25519Signer(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := vectorOptions()
+	var buf bytes.Buffer
+	w, err := NewWriter(&buf, s, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := vectorEvents()
+	mustAppend(t, w, ev[0])
+	mustAppend(t, w, ev[1])
+	start := time.Date(2026, 12, 1, 10, 0, 5, 0, time.UTC)
+	if _, err := w.Gap(start, start.Add(2*time.Second), 3, "recorder queue full"); err != nil {
+		t.Fatal(err)
+	}
+	mustAppend(t, w, ev[2])
+	if _, err := w.Seal(EndCompleted); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func writeTwoParts(t *testing.T, key ed25519.PrivateKey) ([]byte, []byte) {
+	t.Helper()
+	s, err := NewEd25519Signer(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := vectorOptions()
+	var p1, p2 bytes.Buffer
+	w1, err := NewWriter(&p1, s, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := vectorEvents()
+	mustAppend(t, w1, ev[0])
+	mustAppend(t, w1, ev[1])
+	w2, err := ContinueWriter(&p2, s, w1.State(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustAppend(t, w2, ev[2])
+	if _, err := w2.Seal(EndCompleted); err != nil {
+		t.Fatal(err)
+	}
+	return p1.Bytes(), p2.Bytes()
+}
+
+func mustAppend(t *testing.T, w *Writer, e Event) {
+	t.Helper()
+	if _, err := w.Append(e); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// lines splits a chain into records, each keeping its "\n".
+func lines(b []byte) []string {
+	return strings.SplitAfter(strings.TrimSuffix(string(b), "\n"), "\n")
+}
+
+func join(ls []string) []byte {
+	var b strings.Builder
+	for _, l := range ls {
+		b.WriteString(l)
+		if !strings.HasSuffix(l, "\n") {
+			b.WriteString("\n")
+		}
+	}
+	return []byte(b.String())
+}
+
+func replaceOnce(t *testing.T, s, old, repl string) string {
+	t.Helper()
+	if !strings.Contains(s, old) {
+		t.Fatalf("vector edit: %q not found", old)
+	}
+	return strings.Replace(s, old, repl, 1)
+}
+
+// vectorCase is one manifest entry.
+type vectorCase struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Files       []string `json:"files"`
+	TrustedKeys []string `json:"trusted_keys"`
+	Expect      string   `json:"expect"` // "verified", "warnings" or "invalid"
+	Problems    []string `json:"problems"`
+	Warnings    []string `json:"warnings"`
+}
+
+type manifest struct {
+	Format   string       `json:"format"`
+	Keys     []vectorKey  `json:"keys"`
+	Clock    string       `json:"clock"`
+	Cases    []vectorCase `json:"cases"`
+	Comments []string     `json:"comments"`
+}
+
+type vectorKey struct {
+	File     string `json:"file"`
+	KID      string `json:"kid"`
+	SeedText string `json:"seed_text"`
+}
+
+func buildVectors(t *testing.T) (map[string][]byte, manifest) {
+	t.Helper()
+	files := map[string][]byte{}
+	testKey, otherKey := seededKey(testKeySeedText), seededKey(otherKeySeedText)
+	testPub, _ := testKey.Public().(ed25519.PublicKey)
+	otherPub, _ := otherKey.Public().(ed25519.PublicKey)
+	for name, pub := range map[string]ed25519.PublicKey{"test-key.pub": testPub, "other-key.pub": otherPub} {
+		b, err := MarshalPublicKeyPEM(pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = b
+	}
+
+	valid := writeChain(t, testKey)
+	files["valid.jsonl"] = valid
+	p1, p2 := writeTwoParts(t, testKey)
+	files["part-1.jsonl"], files["part-2.jsonl"] = p1, p2
+	files["resigned-other-key.jsonl"] = writeChain(t, otherKey)
+
+	l := lines(valid) // 0 start, 1 model_call, 2 tool_call, 3 gap, 4 decision, 5 end
+	edit := func(i int, f func(string) string) []byte {
+		c := slices.Clone(l)
+		c[i] = f(c[i])
+		return join(c)
+	}
+	files["edited-field.jsonl"] = edit(2, func(s string) string { return replaceOnce(t, s, `"order_id":"ORD-1001"`, `"order_id":"ORD-9999"`) })
+	files["edited-rehashed.jsonl"] = edit(2, func(s string) string {
+		s = replaceOnce(t, s, `"order_id":"ORD-1001"`, `"order_id":"ORD-9999"`)
+		var rec Record
+		if err := json.Unmarshal([]byte(strings.TrimSuffix(s, "\n")), &rec); err != nil {
+			t.Fatal(err)
+		}
+		_, newHash, err := hashRecord([]byte(strings.TrimSuffix(s, "\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return replaceOnce(t, s, `"hash":"`+rec.Hash+`"`, `"hash":"`+newHash+`"`)
+	})
+	files["deleted-record.jsonl"] = join(slices.Delete(slices.Clone(l), 2, 3))
+	files["inserted-record.jsonl"] = join(slices.Insert(slices.Clone(l), 3, l[1]))
+	reordered := slices.Clone(l)
+	reordered[1], reordered[2] = reordered[2], reordered[1]
+	files["reordered.jsonl"] = join(reordered)
+	files["truncated-end.jsonl"] = join(l[:5])
+	cut := slices.Clone(l[:6])
+	cut[5] = cut[5][:len(cut[5])/2]
+	files["truncated-line.jsonl"] = []byte(strings.Join(cut, ""))
+	files["alg-swapped.jsonl"] = edit(1, func(s string) string { return replaceOnce(t, s, `"alg":"Ed25519"`, `"alg":"none"`) })
+	files["unknown-field.jsonl"] = edit(1, func(s string) string { return replaceOnce(t, s, `"body":`, `"note":"x","body":`) })
+	files["float-number.jsonl"] = edit(1, func(s string) string { return replaceOnce(t, s, `"tokens_in":120`, `"tokens_in":120.5`) })
+	files["duplicate-name.jsonl"] = edit(1, func(s string) string { return replaceOnce(t, s, `"seq":1,`, `"seq":1,"seq":1,`) })
+	files["wrong-version.jsonl"] = edit(1, func(s string) string { return replaceOnce(t, s, `"v":"nocfort-adr/0.1"`, `"v":"nocfort-adr/9.9"`) })
+	files["record-after-end.jsonl"] = join(append(slices.Clone(l), l[1]))
+
+	tk := []string{"test-key.pub"}
+	m := manifest{
+		Format: Version,
+		Keys: []vectorKey{
+			{File: "test-key.pub", KID: KeyID(testPub), SeedText: testKeySeedText},
+			{File: "other-key.pub", KID: KeyID(otherPub), SeedText: otherKeySeedText},
+		},
+		Clock: "records are written at 2026-12-01T10:00:00Z plus 1.5 s per record; random bits come from ChaCha8 (Go math/rand/v2) seeded with \"nocfort\" padded with zero bytes to 32",
+		Comments: []string{
+			"Each key's private seed is SHA-256 of its seed_text (ASCII). These keys are public test keys: never use them for real records.",
+			"expect: verified = intact, sealed, trusted signer, no warnings (exit 0); warnings = intact with warnings (exit 3); invalid = problems found (exit 1).",
+			"problems and warnings list the distinct codes a conforming verifier reports.",
+		},
+		Cases: []vectorCase{
+			{Name: "valid", Description: "sealed chain: start, model call, tool call with context, gap, decision, end", Files: []string{"valid.jsonl"}, TrustedKeys: tk, Expect: "warnings", Warnings: []string{WarnGap}},
+			{Name: "two-parts", Description: "the same events split into two parts", Files: []string{"part-1.jsonl", "part-2.jsonl"}, TrustedKeys: tk, Expect: "verified"},
+			{Name: "first-part-only", Description: "part 1 alone looks unsealed", Files: []string{"part-1.jsonl"}, TrustedKeys: tk, Expect: "warnings", Warnings: []string{WarnUnsealed}},
+			{Name: "second-part-only", Description: "part 2 alone: earlier parts not checked", Files: []string{"part-2.jsonl"}, TrustedKeys: tk, Expect: "warnings", Warnings: []string{WarnMissingStart}},
+			{Name: "parts-out-of-order", Description: "part 2 given before part 1", Files: []string{"part-2.jsonl", "part-1.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeAfterEnd}, Warnings: []string{WarnMissingStart}},
+			{Name: "no-trusted-key", Description: "valid chain checked without --key", Files: []string{"valid.jsonl"}, Expect: "warnings", Warnings: []string{WarnGap, WarnKeysFromFile}},
+			{Name: "resigned-other-key", Description: "chain re-signed by another key, checked against the test key", Files: []string{"resigned-other-key.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeUnknownKey}, Warnings: []string{WarnGap}},
+			{Name: "resigned-other-key-no-trusted-key", Description: "the re-signed chain passes integrity checks without --key, with a warning", Files: []string{"resigned-other-key.jsonl"}, Expect: "warnings", Warnings: []string{WarnGap, WarnKeysFromFile}},
+			{Name: "edited-field", Description: "a tool argument edited", Files: []string{"edited-field.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeHashMismatch}, Warnings: []string{WarnGap}},
+			{Name: "edited-rehashed", Description: "an edit with a recomputed hash but the old signature", Files: []string{"edited-rehashed.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeBadSignature, CodePrevHashMismatch}, Warnings: []string{WarnGap}},
+			{Name: "deleted-record", Description: "one record removed", Files: []string{"deleted-record.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeSeqBreak}, Warnings: []string{WarnGap}},
+			{Name: "inserted-record", Description: "a copy of an earlier record inserted", Files: []string{"inserted-record.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeSeqBreak}, Warnings: []string{WarnGap, WarnTimeBackwards}},
+			{Name: "reordered", Description: "two records swapped", Files: []string{"reordered.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeSeqBreak}, Warnings: []string{WarnGap, WarnTimeBackwards}},
+			{Name: "truncated-end", Description: "the end record cut off", Files: []string{"truncated-end.jsonl"}, TrustedKeys: tk, Expect: "warnings", Warnings: []string{WarnGap, WarnUnsealed}},
+			{Name: "truncated-line", Description: "the last line cut in half", Files: []string{"truncated-line.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeParseError}, Warnings: []string{WarnGap, WarnUnsealed}},
+			{Name: "alg-swapped", Description: "alg changed to none", Files: []string{"alg-swapped.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeHashMismatch, CodeUnsupportedAlg}, Warnings: []string{WarnGap}},
+			{Name: "unknown-field", Description: "a top-level member the spec does not define", Files: []string{"unknown-field.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeInvalidRecord, CodeSeqBreak}, Warnings: []string{WarnGap}},
+			{Name: "float-number", Description: "a non-integer number", Files: []string{"float-number.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeParseError, CodeSeqBreak}, Warnings: []string{WarnGap}},
+			{Name: "duplicate-name", Description: "a member name repeated", Files: []string{"duplicate-name.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeParseError, CodeSeqBreak}, Warnings: []string{WarnGap}},
+			{Name: "wrong-version", Description: "an unknown format version", Files: []string{"wrong-version.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeBadVersion, CodeSeqBreak}, Warnings: []string{WarnGap}},
+			{Name: "record-after-end", Description: "a record appended after the end record", Files: []string{"record-after-end.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeAfterEnd}, Warnings: []string{WarnGap}},
+		},
+	}
+	return files, m
+}
+
+func TestVectors(t *testing.T) {
+	files, m := buildVectors(t)
+	mb, err := json.Marshal(m, json.Deterministic(true), jsontext.WithIndent("  "))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mb = append(mb, '\n')
+	files["manifest.json"] = mb
+
+	if *update {
+		if err := os.MkdirAll(vectorsDir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		for name, b := range files {
+			if err := os.WriteFile(filepath.Join(vectorsDir, name), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	t.Run("files_match_generator", func(t *testing.T) {
+		for name, want := range files {
+			got, err := os.ReadFile(filepath.Join(vectorsDir, name)) //nolint:gosec // names come from the generator above
+			if err != nil {
+				t.Fatalf("%v (run with -update to regenerate)", err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("%s differs from the generator output; run with -update and review the diff", name)
+			}
+		}
+	})
+
+	for _, c := range m.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			keys := map[string]ed25519.PublicKey{}
+			for _, k := range c.TrustedKeys {
+				pub, err := ReadPublicKeyFile(filepath.Join(vectorsDir, k))
+				if err != nil {
+					t.Fatal(err)
+				}
+				keys[KeyID(pub)] = pub
+			}
+			var paths []string
+			for _, f := range c.Files {
+				paths = append(paths, filepath.Join(vectorsDir, f))
+			}
+			rep, err := VerifyFiles(paths, VerifyOptions{TrustedKeys: keys})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotP, gotW := codes(rep.Problems), codes(rep.Warnings)
+			if !slices.Equal(gotP, sorted(c.Problems)) {
+				t.Errorf("problems = %v, want %v\n%v", gotP, sorted(c.Problems), rep.Problems)
+			}
+			if !slices.Equal(gotW, sorted(c.Warnings)) {
+				t.Errorf("warnings = %v, want %v\n%v", gotW, sorted(c.Warnings), rep.Warnings)
+			}
+			var got string
+			switch {
+			case !rep.Intact():
+				got = "invalid"
+			case !rep.Clean():
+				got = "warnings"
+			default:
+				got = "verified"
+			}
+			if got != c.Expect {
+				t.Errorf("verdict = %s, want %s", got, c.Expect)
+			}
+		})
+	}
+}
+
+func codes(fs []Finding) []string {
+	var out []string
+	for _, f := range fs {
+		if !slices.Contains(out, f.Code) {
+			out = append(out, f.Code)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func sorted(s []string) []string {
+	out := slices.Clone(s)
+	slices.Sort(out)
+	return out
+}

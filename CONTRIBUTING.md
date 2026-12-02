@@ -1,6 +1,6 @@
 # Contributing to Pansophical
 
-Thanks for helping. Pansophical is small on purpose: it **records**, **reports** and **replays**. Please read the non-goals in the [README](README.md) before proposing a feature.
+Thanks for helping. Pansophical is small on purpose: it **records**, **reports** and **verifies**. Please read the non-goals in the [README](README.md) before proposing a feature.
 
 ## Ground rules
 

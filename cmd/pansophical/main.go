@@ -4,7 +4,7 @@
 // Command pansophical records what an AI agent really did.
 //
 // This is the repository skeleton: only the version command exists so far.
-// The record, mcp, report, replay, verify and sessions commands arrive in
+// The record, mcp, report, verify, doctor, proxy, env and sessions commands arrive in
 // later pull requests, each with its own design note in docs/decisions.
 package main
 

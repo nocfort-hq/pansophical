@@ -1,0 +1,178 @@
+// Copyright 2026 The Pansophical Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package adr writes and verifies NOCFort ADR (agent decision record) chains:
+// JSON Lines files of hash-chained, Ed25519-signed records. The format is
+// specified in nocfort-adr/SPEC.md. The package uses only the Go standard
+// library and makes no network calls.
+package adr
+
+import (
+	"encoding/json/jsontext"
+	"strings"
+)
+
+// Version is the format version written to, and accepted from, the "v" field.
+const Version = "nocfort-adr/0.1"
+
+// AlgEd25519 is the only signature algorithm in v0.1.
+const AlgEd25519 = "Ed25519"
+
+// ZeroHash is the prev_hash of the first record in a chain.
+var ZeroHash = "sha256:" + strings.Repeat("0", 64)
+
+// Reserved record types (SPEC section 3.3).
+const (
+	TypeChainStart = "adr.chain.start"
+	TypeChainPart  = "adr.chain.part"
+	TypeChainEnd   = "adr.chain.end"
+	TypeGap        = "adr.gap"
+)
+
+// End reasons for TypeChainEnd.
+const (
+	EndCompleted         = "completed"
+	EndEndedUnexpectedly = "ended_unexpectedly"
+)
+
+// DefaultMaxLineBytes is the default per-record size limit.
+const DefaultMaxLineBytes = 1 << 20
+
+// maxSafeInt is the largest integer allowed in a record (2^53 - 1).
+const maxSafeInt = 1<<53 - 1
+
+// Record is one NOCFort ADR record. Field names and rules follow SPEC section 3.
+type Record struct {
+	V        string   `json:"v"`
+	ID       string   `json:"id"`
+	ChainID  string   `json:"chain_id"`
+	Seq      int64    `json:"seq"`
+	TS       string   `json:"ts"`
+	Type     string   `json:"type"`
+	Producer Producer `json:"producer"`
+
+	Actor       *Actor         `json:"actor,omitzero"`
+	OnBehalfOf  *Identity      `json:"on_behalf_of,omitzero"`
+	Tenant      *Tenant        `json:"tenant,omitzero"`
+	Action      *Action        `json:"action,omitzero"`
+	Decision    *Decision      `json:"decision,omitzero"`
+	Context     []ContextItem  `json:"context,omitzero"`
+	Blobs       []Blob         `json:"blobs,omitzero"`
+	PII         []PIILabel     `json:"pii,omitzero"`
+	Correlation *Correlation   `json:"correlation,omitzero"`
+	Body        jsontext.Value `json:"body,omitzero"`
+
+	PrevHash string `json:"prev_hash"`
+	Alg      string `json:"alg"`
+	KID      string `json:"kid"`
+	Hash     string `json:"hash"`
+	Sig      string `json:"sig"`
+}
+
+// Producer names the software that wrote a record.
+type Producer struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// Actor is who or what performed the action. Verified is false when the ID
+// was reported by the app and not proven (always the case in Pansophical).
+type Actor struct {
+	Type     string `json:"type"`
+	ID       string `json:"id"`
+	Verified bool   `json:"verified"`
+}
+
+// Identity is a principal ID with a verified flag.
+type Identity struct {
+	ID       string `json:"id"`
+	Verified bool   `json:"verified"`
+}
+
+// Tenant identifies the tenant and, optionally, the tenant's end customer.
+type Tenant struct {
+	ID          string `json:"id"`
+	EndCustomer string `json:"end_customer,omitzero"`
+}
+
+// Action describes what was attempted.
+type Action struct {
+	Kind            string         `json:"kind"`
+	Name            string         `json:"name,omitzero"`
+	Target          string         `json:"target,omitzero"`
+	ArgsRawHash     string         `json:"args_raw_hash,omitzero"`
+	ArgsDecodedHash string         `json:"args_decoded_hash,omitzero"`
+	ArgsRedacted    jsontext.Value `json:"args_redacted,omitzero"`
+}
+
+// Decision is the outcome recorded for the action. Pansophical writes "observed".
+type Decision struct {
+	Outcome       string    `json:"outcome"`
+	Reason        string    `json:"reason,omitzero"`
+	PolicyVersion string    `json:"policy_version,omitzero"`
+	PolicyLayer   string    `json:"policy_layer,omitzero"`
+	Approver      *Identity `json:"approver,omitzero"`
+}
+
+// ContextItem is one thing the agent read before it acted. It carries IDs and
+// hashes only; the format has no field for text.
+type ContextItem struct {
+	SourceType  string     `json:"source_type"`
+	SourceID    string     `json:"source_id"`
+	ItemID      string     `json:"item_id,omitzero"`
+	ContentHash string     `json:"content_hash,omitzero"`
+	Trust       string     `json:"trust,omitzero"`
+	PII         []PIILabel `json:"pii,omitzero"`
+	RetrievedAt string     `json:"retrieved_at,omitzero"`
+}
+
+// Blob references a payload stored outside the record by its hash.
+type Blob struct {
+	Role      string `json:"role"`
+	Hash      string `json:"hash"`
+	Size      int64  `json:"size"`
+	MediaType string `json:"media_type,omitzero"`
+}
+
+// PIILabel is a PII type and how many were found. Never the values.
+type PIILabel struct {
+	Type  string `json:"type"`
+	Count int64  `json:"count"`
+}
+
+// Correlation links a record to traces and requests.
+type Correlation struct {
+	TraceID   string `json:"trace_id,omitzero"`
+	SpanID    string `json:"span_id,omitzero"`
+	ParentID  string `json:"parent_id,omitzero"`
+	RequestID string `json:"request_id,omitzero"`
+}
+
+// KeyInfo declares a signing key in adr.chain.start and adr.chain.part bodies.
+type KeyInfo struct {
+	KID       string `json:"kid"`
+	Alg       string `json:"alg"`
+	PublicKey string `json:"public_key"`
+}
+
+type chainStartBody struct {
+	Keys []KeyInfo `json:"keys"`
+}
+
+type chainPartBody struct {
+	Part int64     `json:"part"`
+	Keys []KeyInfo `json:"keys"`
+}
+
+type chainEndBody struct {
+	Records int64  `json:"records"`
+	Reason  string `json:"reason"`
+}
+
+// GapBody is the body of an adr.gap record.
+type GapBody struct {
+	Start   string `json:"start"`
+	End     string `json:"end"`
+	Dropped int64  `json:"dropped"`
+	Reason  string `json:"reason"`
+}

@@ -1,0 +1,374 @@
+{
+  "format": "nocfort-adr/0.1",
+  "keys": [
+    {
+      "file": "test-key.pub",
+      "kid": "ed25519:82cb2e3d84c7b15aa7301443c8240940",
+      "seed_text": "nocfort-adr test vector key 1 (public; never use for real records)"
+    },
+    {
+      "file": "other-key.pub",
+      "kid": "ed25519:030aae4d8046191590638f1ba49e72c0",
+      "seed_text": "nocfort-adr test vector key 2 (public; never use for real records)"
+    }
+  ],
+  "clock": "records are written at 2026-12-01T10:00:00Z plus 1.5 s per record; random bits come from ChaCha8 (Go math/rand/v2) seeded with \"nocfort\" padded with zero bytes to 32",
+  "cases": [
+    {
+      "name": "valid",
+      "description": "sealed chain: start, model call, tool call with context, gap, decision, end",
+      "files": [
+        "valid.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "two-parts",
+      "description": "the same events split into two parts",
+      "files": [
+        "part-1.jsonl",
+        "part-2.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "verified",
+      "problems": [],
+      "warnings": []
+    },
+    {
+      "name": "first-part-only",
+      "description": "part 1 alone looks unsealed",
+      "files": [
+        "part-1.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "unsealed"
+      ]
+    },
+    {
+      "name": "second-part-only",
+      "description": "part 2 alone: earlier parts not checked",
+      "files": [
+        "part-2.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "missing_earlier_parts"
+      ]
+    },
+    {
+      "name": "parts-out-of-order",
+      "description": "part 2 given before part 1",
+      "files": [
+        "part-2.jsonl",
+        "part-1.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "record_after_end"
+      ],
+      "warnings": [
+        "missing_earlier_parts"
+      ]
+    },
+    {
+      "name": "no-trusted-key",
+      "description": "valid chain checked without --key",
+      "files": [
+        "valid.jsonl"
+      ],
+      "trusted_keys": [],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "gap",
+        "keys_from_file"
+      ]
+    },
+    {
+      "name": "resigned-other-key",
+      "description": "chain re-signed by another key, checked against the test key",
+      "files": [
+        "resigned-other-key.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "unknown_key"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "resigned-other-key-no-trusted-key",
+      "description": "the re-signed chain passes integrity checks without --key, with a warning",
+      "files": [
+        "resigned-other-key.jsonl"
+      ],
+      "trusted_keys": [],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "gap",
+        "keys_from_file"
+      ]
+    },
+    {
+      "name": "edited-field",
+      "description": "a tool argument edited",
+      "files": [
+        "edited-field.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "hash_mismatch"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "edited-rehashed",
+      "description": "an edit with a recomputed hash but the old signature",
+      "files": [
+        "edited-rehashed.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "bad_signature",
+        "prev_hash_mismatch"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "deleted-record",
+      "description": "one record removed",
+      "files": [
+        "deleted-record.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "seq_break"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "inserted-record",
+      "description": "a copy of an earlier record inserted",
+      "files": [
+        "inserted-record.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "seq_break"
+      ],
+      "warnings": [
+        "gap",
+        "time_backwards"
+      ]
+    },
+    {
+      "name": "reordered",
+      "description": "two records swapped",
+      "files": [
+        "reordered.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "seq_break"
+      ],
+      "warnings": [
+        "gap",
+        "time_backwards"
+      ]
+    },
+    {
+      "name": "truncated-end",
+      "description": "the end record cut off",
+      "files": [
+        "truncated-end.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "gap",
+        "unsealed"
+      ]
+    },
+    {
+      "name": "truncated-line",
+      "description": "the last line cut in half",
+      "files": [
+        "truncated-line.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "parse_error"
+      ],
+      "warnings": [
+        "gap",
+        "unsealed"
+      ]
+    },
+    {
+      "name": "alg-swapped",
+      "description": "alg changed to none",
+      "files": [
+        "alg-swapped.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "hash_mismatch",
+        "unsupported_alg"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "unknown-field",
+      "description": "a top-level member the spec does not define",
+      "files": [
+        "unknown-field.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "invalid_record",
+        "seq_break"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "float-number",
+      "description": "a non-integer number",
+      "files": [
+        "float-number.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "parse_error",
+        "seq_break"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "duplicate-name",
+      "description": "a member name repeated",
+      "files": [
+        "duplicate-name.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "parse_error",
+        "seq_break"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "wrong-version",
+      "description": "an unknown format version",
+      "files": [
+        "wrong-version.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "bad_version",
+        "seq_break"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "record-after-end",
+      "description": "a record appended after the end record",
+      "files": [
+        "record-after-end.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "record_after_end"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    }
+  ],
+  "comments": [
+    "Each key's private seed is SHA-256 of its seed_text (ASCII). These keys are public test keys: never use them for real records.",
+    "expect: verified = intact, sealed, trusted signer, no warnings (exit 0); warnings = intact with warnings (exit 3); invalid = problems found (exit 1).",
+    "problems and warnings list the distinct codes a conforming verifier reports."
+  ]
+}

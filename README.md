@@ -2,23 +2,25 @@
 
 **Record what your AI agent really did. Signed, offline, no account.**
 
-Pansophical is a free, single-binary command-line tool that records every model call and tool call an AI agent makes, with no code change. It turns the run into a signed, tamper-evident record, an offline HTML report, and a "what would my rules have blocked" replay.
+Pansophical is a free, single-binary command-line tool that records every model call and tool call an AI agent makes, with no code change. It also reads the OpenTelemetry traces your agent framework already sends, and turns the run into a signed, tamper-evident record and an offline HTML report.
 
-> **Status: early development.** Nothing here is usable yet. This repository currently holds the project skeleton, CI and policies. Follow the [CHANGELOG](CHANGELOG.md) for progress.
+> **Status: early development.** The recorder is not usable yet. The first piece is here: the [NOCFort ADR](nocfort-adr/README.md) record format, its Go library and the `nocfort-adr verify` command, which Pansophical will use for every recording. Follow the [CHANGELOG](CHANGELOG.md) for progress.
 
 ## What it will do (v0.1)
 
 | Command | What it does |
 | --- | --- |
-| `pansophical record -- python agent.py` | Runs your agent through a local proxy and records every model and tool call |
+| `pansophical record -- python agent.py` | Runs your agent through a local model proxy and OpenTelemetry receiver, and records every model and tool call |
 | `pansophical mcp -- <mcp server command>` | Records every tool list and tool call to one MCP server (stdio or HTTP) |
 | `pansophical report <session>` | Builds a self-contained HTML report; `--redact` makes a shareable copy |
-| `pansophical replay <session> --policy rules.yaml` | Checks recorded tool calls against your rules offline; non-zero exit when anything would be blocked |
-| `pansophical verify <session>` | Checks the hash chain and signature, so anyone can confirm nothing was edited |
+| `pansophical verify <session>` | Checks the hash chain and signatures, so anyone can confirm nothing was edited |
+| `pansophical doctor -- <command>` | Tells you whether your app can be recorded as is, and what one setting to change if not |
+| `pansophical proxy` / `pansophical env` | Runs the model proxy on its own for sidecars and long-running services |
+| `pansophical sessions` | Lists and prunes local recordings |
 
 ## What it will never do
 
-- Block or change your agent's actions. It only observes and replays.
+- Block or change your agent's actions. It only observes.
 - Send data anywhere. No telemetry, no update check, no account, no NOCFort server.
 - Run a server or dashboard.
 
