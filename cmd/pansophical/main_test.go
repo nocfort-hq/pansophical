@@ -41,6 +41,14 @@ func TestMain(m *testing.M) {
 	if os.Getenv("PANSOPHICAL_TEST_AGENT") == "1" {
 		os.Exit(fakeAgent())
 	}
+	if os.Getenv("PANSOPHICAL_TEST_CLI") == "1" {
+		// The test binary acts as the pansophical CLI, or as the MCP server
+		// that CLI starts.
+		if len(os.Args) > 1 && os.Args[1] == "fake-mcp-server" {
+			os.Exit(fakeMCPServer())
+		}
+		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	os.Exit(m.Run())
 }
 

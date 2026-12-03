@@ -148,6 +148,7 @@ func record(args []string, stderr io.Writer) int {
 		return exitUsage
 	}
 
+	px.session = filepath.Base(sess.Dir())
 	if px.receiver != nil {
 		if old := firstEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"); old != "" {
 			errorf(stderr, "OpenTelemetry traces from this run go to Pansophical instead of %s (use --no-otel to keep your setting)", scrub.String(old))
@@ -252,6 +253,7 @@ type proxies struct {
 	main, ollama, otlp net.Listener
 	servers            []*http.Server
 	receiver           *otel.Receiver // nil with --no-otel
+	session            string         // this recording's name, for MCP proxies the agent starts
 }
 
 func (p *proxies) otlpEndpoint() string { return "http://" + p.otlp.Addr().String() }
@@ -331,6 +333,7 @@ func startProxies(u upstreams, sink proxy.Sink, spans otel.Sink) (*proxies, erro
 // --no-otel, the OTLP endpoint) replaced.
 func childEnv(p *proxies) []string {
 	set := map[string]string{
+		parentSessionEnv:     p.session,
 		"OPENAI_BASE_URL":    p.openAIBase(),
 		"ANTHROPIC_BASE_URL": p.anthropicBase(),
 		"OLLAMA_HOST":        p.ollama.Addr().String(),
