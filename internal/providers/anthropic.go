@@ -9,6 +9,8 @@ import (
 )
 
 type anthropicRequest struct {
+	identityFields `json:",inline"`
+
 	Model    string `json:"model"`
 	Stream   bool   `json:"stream"`
 	Messages []struct {
@@ -57,6 +59,7 @@ func parseAnthropic(c *Call, req, resp []byte) {
 	var rq anthropicRequest
 	if unmarshal(req, &rq) {
 		c.Model, c.Stream = rq.Model, rq.Stream
+		c.Identity = rq.reported(false)
 		for _, t := range rq.Tools {
 			c.Tools = appendName(c.Tools, t.Name)
 		}

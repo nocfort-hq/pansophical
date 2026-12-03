@@ -44,20 +44,76 @@ const (
 )
 
 type recordFlags struct {
+	sessionFlags
+	identity identityFlag
+	noOTel   bool
+	cmd      []string
+}
+
+// sessionFlags are the recording options shared by record and proxy.
+type sessionFlags struct {
 	out, key, rotate, rotateSize, keep string
-	noOTel                             bool
-	cmd                                []string
+}
+
+func (s *sessionFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&s.out, "out", "", "folder for recordings (default $PANSOPHICAL_OUT or ~/.pansophical/sessions)")
+	fs.StringVar(&s.key, "key", "", "private signing key, PEM (default ~/.pansophical/keys/default.key, created on first use)")
+	fs.StringVar(&s.rotate, "rotate", "", "start a new part after this long, for example 1h")
+	fs.StringVar(&s.rotateSize, "rotate-size", "", "start a new part at this size, for example 100MB")
+	fs.StringVar(&s.keep, "keep", "", "first delete recordings older than this, for example 14d")
+}
+
+// openRecording checks the options, prunes old recordings if asked and
+// creates the session. Errors are ready to print after the command name.
+func openRecording(s sessionFlags, stderr io.Writer) (*session.Session, error) {
+	rotateEvery, err := parseAge(s.rotate)
+	if err != nil {
+		return nil, fmt.Errorf("--rotate: %w", err)
+	}
+	rotateBytes, err := parseSize(s.rotateSize)
+	if err != nil {
+		return nil, fmt.Errorf("--rotate-size: %w", err)
+	}
+	keep, err := parseAge(s.keep)
+	if err != nil {
+		return nil, fmt.Errorf("--keep: %w", err)
+	}
+	out := s.out
+	if out == "" {
+		if out, err = session.DefaultOut(); err != nil {
+			return nil, err //nolint:wrapcheck // descriptive
+		}
+	}
+	if err := session.CheckWritable(out); err != nil {
+		return nil, err //nolint:wrapcheck // descriptive
+	}
+	if keep > 0 {
+		removed, err := session.Prune(out, keep, time.Now())
+		if err != nil {
+			errorf(stderr, "--keep: %v", err)
+		} else if len(removed) > 0 {
+			errorf(stderr, "deleted %d recording(s) older than %s", len(removed), s.keep)
+		}
+	}
+	signer, err := loadSigner(s.key, stderr)
+	if err != nil {
+		return nil, err
+	}
+	return session.Create(session.Options{ //nolint:wrapcheck // prefixed
+		Out:         out,
+		Signer:      signer,
+		Producer:    adr.Producer{Name: "pansophical", Version: version},
+		RotateEvery: rotateEvery,
+		RotateBytes: rotateBytes,
+	})
 }
 
 func parseRecordFlags(args []string, stderr io.Writer) (recordFlags, bool) {
 	var f recordFlags
 	fs := flag.NewFlagSet("record", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&f.out, "out", "", "folder for recordings (default $PANSOPHICAL_OUT or ~/.pansophical/sessions)")
-	fs.StringVar(&f.key, "key", "", "private signing key, PEM (default ~/.pansophical/keys/default.key, created on first use)")
-	fs.StringVar(&f.rotate, "rotate", "", "start a new part after this long, for example 1h")
-	fs.StringVar(&f.rotateSize, "rotate-size", "", "start a new part at this size, for example 100MB")
-	fs.StringVar(&f.keep, "keep", "", "first delete recordings older than this, for example 14d")
+	f.register(fs)
+	fs.Var(&f.identity, "identity-header", "request header that names who a call is for, as the app reports it (repeatable; also $PANSOPHICAL_IDENTITY_HEADERS)")
 	fs.BoolVar(&f.noOTel, "no-otel", false, "do not receive OpenTelemetry traces; leave the app's OTLP settings alone")
 	if err := fs.Parse(args); err != nil {
 		return f, false
@@ -77,65 +133,23 @@ func record(args []string, stderr io.Writer) int {
 	if !ok {
 		return exitUsage
 	}
-	rotateEvery, err := parseAge(f.rotate)
-	if err != nil {
-		errorf(stderr, "record: --rotate: %v", err)
-		return exitUsage
-	}
-	rotateBytes, err := parseSize(f.rotateSize)
-	if err != nil {
-		errorf(stderr, "record: --rotate-size: %v", err)
-		return exitUsage
-	}
-	keep, err := parseAge(f.keep)
-	if err != nil {
-		errorf(stderr, "record: --keep: %v", err)
-		return exitUsage
-	}
 	ups, err := upstreamsFromEnv()
 	if err != nil {
 		errorf(stderr, "record: %v", err)
 		return exitUsage
 	}
-
-	out := f.out
-	if out == "" {
-		if out, err = session.DefaultOut(); err != nil {
-			errorf(stderr, "record: %v", err)
-			return exitUsage
-		}
-	}
-	if err := session.CheckWritable(out); err != nil {
-		errorf(stderr, "record: %v", err)
-		return exitUsage
-	}
-	if keep > 0 {
-		removed, err := session.Prune(out, keep, time.Now())
-		if err != nil {
-			errorf(stderr, "record: --keep: %v", err)
-		} else if len(removed) > 0 {
-			errorf(stderr, "deleted %d recording(s) older than %s", len(removed), f.keep)
-		}
-	}
-	signer, err := loadSigner(f.key, stderr)
+	idHeaders, err := f.identity.headers()
 	if err != nil {
 		errorf(stderr, "record: %v", err)
 		return exitUsage
 	}
-
-	sess, err := session.Create(session.Options{
-		Out:         out,
-		Signer:      signer,
-		Producer:    adr.Producer{Name: "pansophical", Version: version},
-		RotateEvery: rotateEvery,
-		RotateBytes: rotateBytes,
-	})
+	sess, err := openRecording(f.sessionFlags, stderr)
 	if err != nil {
 		errorf(stderr, "record: %v", err)
 		return exitUsage
 	}
 	actor := adr.Actor{Type: "agent", ID: truncateID(filepath.Base(f.cmd[0]))}
-	rec := recorder.New(sess, recorder.Options{Actor: actor})
+	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders})
 
 	var spanSink otel.Sink
 	if !f.noOTel {

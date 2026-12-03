@@ -11,6 +11,7 @@ These are called decision notes, not ADRs, because in this project "ADR" means t
 | [0003](0003-model-proxy-and-record.md) | Model proxy, `pansophical record`, sessions on disk | Accepted |
 | [0004](0004-opentelemetry-receiver.md) | OpenTelemetry receiver (OTLP over HTTP and gRPC) in `pansophical record` | Proposed |
 | [0005](0005-mcp-proxy.md) | MCP proxy: `pansophical mcp` for stdio and HTTP servers | Proposed |
+| [0006](0006-sidecar-proxy-env-and-identity.md) | Sidecar proxy (`pansophical proxy`), `pansophical env`, and identity reported by the app | Proposed |
 
 ## Template
 

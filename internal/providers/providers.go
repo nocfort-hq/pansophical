@@ -38,6 +38,7 @@ type Call struct {
 	FinishReason string
 	ToolCalls    []ToolCall
 	ToolResults  []ToolResult
+	Identity     []Reported // identities the app sent in the body, in priority order
 }
 
 // ToolCall is a tool the model asked the agent to run.

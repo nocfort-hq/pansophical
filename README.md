@@ -4,7 +4,7 @@
 
 Pansophical is a free, single-binary command-line tool that records every model call and tool call an AI agent makes, with no code change. It also reads the OpenTelemetry traces your agent framework already sends, and turns the run into a signed, tamper-evident record and an offline HTML report.
 
-> **Status: early development.** `record`, `verify` and `sessions` work for apps that call OpenAI, Anthropic, OpenAI-compatible APIs or Ollama, `record` also receives OpenTelemetry traces, and `mcp` records MCP servers. The HTML report comes next. Recordings use the [NOCFort ADR](nocfort-adr/README.md) format. Follow the [CHANGELOG](CHANGELOG.md) for progress.
+> **Status: early development.** `record`, `verify` and `sessions` work for apps that call OpenAI, Anthropic, OpenAI-compatible APIs or Ollama, `record` also receives OpenTelemetry traces, `mcp` records MCP servers, and `proxy` runs the model proxy on its own as a sidecar. The HTML report comes next. Recordings use the [NOCFort ADR](nocfort-adr/README.md) format. Follow the [CHANGELOG](CHANGELOG.md) for progress.
 
 ## Try it
 
@@ -16,6 +16,10 @@ go build ./cmd/pansophical
 ```
 
 To record an MCP server, put `pansophical mcp --` in front of its command in your MCP client's settings, for example `pansophical mcp -- npx @modelcontextprotocol/server-filesystem ~/work`. For a remote server, run `pansophical mcp --http https://example.com/mcp` and give your client the local URL it prints.
+
+For an agent that runs as a service (a Kubernetes pod, an ECS task, a compose service), run `pansophical proxy --upstream https://api.openai.com/v1` next to it and point the agent's base URL at the address it prints; `pansophical env` prints the variables to set. See [running as a sidecar](docs/sidecar.md).
+
+If your app sends who a call is for (OpenAI `user` or `safety_identifier`, Anthropic `metadata.user_id`, or a header you name with `--identity-header`), each call records it, marked as reported by the app and never as verified.
 
 `record` points your agent's model SDKs at a local proxy by setting `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `OLLAMA_HOST` for the agent only. If you already set one of these (for DeepSeek, vLLM, LiteLLM or a remote Ollama), calls still go there. It also sets `OTEL_EXPORTER_OTLP_ENDPOINT`, so agent frameworks that send OpenTelemetry traces (OpenLLMetry, OpenInference, Spring AI and others) report their agents, tools and retrieval steps into the same recording; `--no-otel` turns that off. API keys are passed through to the provider and never written to disk. How it works: [decision note 0003](docs/decisions/0003-model-proxy-and-record.md).
 

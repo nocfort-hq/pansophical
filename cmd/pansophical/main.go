@@ -31,9 +31,16 @@ const (
 )
 
 const usage = `usage:
-  pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR] [--no-otel] -- CMD [ARGS]
+  pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR]
+                     [--no-otel] [--identity-header NAME]... -- CMD [ARGS]
                                      run CMD with its model calls and OpenTelemetry traces recorded;
                                      exits with CMD's exit code
+  pansophical proxy --upstream URL [--provider P] [--listen ADDR] [--otlp ADDR] [--agent NAME]
+                    [--identity-header NAME]... [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR]
+                                     run the model proxy on its own, for sidecars and services;
+                                     prints its URL and runs until stopped
+  pansophical env [--format sh|dotenv|powershell] [--provider P] [--otlp URL] URL...
+                                     print the variables that point an agent at running proxies
   pansophical mcp [--out DIR] [--key FILE] -- SERVER [ARGS]
                                      run a stdio MCP server and record its messages;
                                      use it in your MCP client in place of SERVER
@@ -62,6 +69,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return record(args[1:], stderr)
 	case "mcp":
 		return mcpCommand(args[1:], stdout, stderr)
+	case "proxy":
+		return proxyCommand(args[1:], stdout, stderr)
+	case "env":
+		return envCommand(args[1:], stdout, stderr)
 	case "verify":
 		return verify(args[1:], stdout, stderr)
 	case "sessions":
