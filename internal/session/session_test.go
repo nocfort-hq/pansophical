@@ -172,6 +172,10 @@ func TestListAndPrune(t *testing.T) {
 		if exit {
 			_, _ = s.Append(adr.Event{Type: "pansophical.process_exit", Body: map[string]int64{"exit_code": 3}})
 			_ = s.Close("completed")
+		} else {
+			// Leave it unsealed, as after a crash, but release the file
+			// (Windows cannot delete open files).
+			_ = s.file.Close()
 		}
 		return filepath.Base(s.Dir())
 	}
