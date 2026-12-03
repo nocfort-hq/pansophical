@@ -205,3 +205,23 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestIdentityFields(t *testing.T) {
+	cases := []struct {
+		provider, path, req, want string
+	}{
+		{"anthropic", "/v1/messages", `{"model":"c","metadata":{"user_id":"cust-1"},"user":"ignored"}`, "metadata.user_id=cust-1"},
+		{"openai", "/responses", `{"model":"g","safety_identifier":"s1","metadata":{"user_id":"m1"}}`, "openai.safety_identifier=s1,metadata.user_id=m1"},
+		{"openai", "/chat/completions", `{"model":"g","user":"","metadata":"bad"}`, ""},
+		{"ollama", "/api/chat", `{"model":"l","user":"x"}`, ""},
+	}
+	for _, c := range cases {
+		var got []string
+		for _, r := range Parse(c.provider, c.path, []byte(c.req), nil).Identity {
+			got = append(got, r.Source+"="+r.ID)
+		}
+		if strings.Join(got, ",") != c.want {
+			t.Errorf("%s %s: got %v, want %s", c.provider, c.path, got, c.want)
+		}
+	}
+}

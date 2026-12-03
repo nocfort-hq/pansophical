@@ -84,20 +84,7 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 
 // openSession resolves the output folder and key and creates a session.
 func openSession(out, key string, stderr io.Writer) (*session.Session, error) {
-	if out == "" {
-		var err error
-		if out, err = session.DefaultOut(); err != nil {
-			return nil, err //nolint:wrapcheck // descriptive
-		}
-	}
-	if err := session.CheckWritable(out); err != nil {
-		return nil, err //nolint:wrapcheck // descriptive
-	}
-	signer, err := loadSigner(key, stderr)
-	if err != nil {
-		return nil, err
-	}
-	return session.Create(session.Options{Out: out, Signer: signer, Producer: adr.Producer{Name: "pansophical", Version: version}}) //nolint:wrapcheck // prefixed
+	return openRecording(sessionFlags{out: out, key: key}, stderr)
 }
 
 func checkLoopback(addr string) error {

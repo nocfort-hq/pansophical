@@ -9,6 +9,8 @@ import (
 )
 
 type openAIChatRequest struct {
+	identityFields `json:",inline"`
+
 	Model    string `json:"model"`
 	Stream   bool   `json:"stream"`
 	Messages []struct {
@@ -76,6 +78,7 @@ func parseOpenAIChat(c *Call, req, resp []byte) {
 	var rq openAIChatRequest
 	if unmarshal(req, &rq) {
 		c.Model, c.Stream = rq.Model, rq.Stream
+		c.Identity = rq.reported(true)
 		for _, t := range rq.Tools {
 			c.Tools = appendName(c.Tools, t.Function.Name)
 		}
@@ -164,6 +167,8 @@ func parseOpenAIChatStream(c *Call, resp []byte) {
 }
 
 type openAIResponsesRequest struct {
+	identityFields `json:",inline"`
+
 	Model  string         `json:"model"`
 	Stream bool           `json:"stream"`
 	Input  jsontext.Value `json:"input"`
@@ -198,6 +203,7 @@ func parseOpenAIResponses(c *Call, req, resp []byte) {
 	var rq openAIResponsesRequest
 	if unmarshal(req, &rq) {
 		c.Model, c.Stream = rq.Model, rq.Stream
+		c.Identity = rq.reported(true)
 		for _, t := range rq.Tools {
 			name := t.Name
 			if name == "" {

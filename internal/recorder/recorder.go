@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nocfort-hq/pansophical/internal/otel"
@@ -58,6 +59,10 @@ type Options struct {
 	QueueSize int
 	// Clock defaults to time.Now.
 	Clock func() time.Time
+	// IdentityHeaders are request headers whose value names who the call
+	// was made for, as reported by the app (decision 0006). Credential
+	// headers must be refused before they get here.
+	IdentityHeaders []string
 }
 
 // Stats counts what the recorder did.
@@ -67,6 +72,12 @@ type Stats struct {
 	Spans        int64 // GenAI spans recorded
 	SpansSkipped int64 // spans that are not GenAI work, counted only
 	Dropped      int64 // model calls and spans lost (written as gaps)
+}
+
+// Health is the recorder's state right now, for /healthz.
+type Health struct {
+	Degraded bool  // records are being dropped or cannot be written
+	Dropped  int64 // lost so far, including any not yet written as a gap
 }
 
 // job is one queued item: a proxied exchange or a span batch.
@@ -94,6 +105,7 @@ type Recorder struct {
 	failed       int64
 	failStart    time.Time
 	failReason   string
+	failing      atomic.Bool
 	modelCalls   atomic.Int64
 	toolCalls    atomic.Int64
 	spans        atomic.Int64
@@ -156,6 +168,13 @@ func (r *Recorder) Close() Stats {
 		ModelCalls: r.modelCalls.Load(), ToolCalls: r.toolCalls.Load(),
 		Spans: r.spans.Load(), SpansSkipped: r.spansSkipped.Load(), Dropped: r.totalDropped.Load(),
 	}
+}
+
+// Health reports whether records are currently being lost. It is safe to
+// call at any time.
+func (r *Recorder) Health() Health {
+	pending := r.dropped.Load()
+	return Health{Degraded: pending > 0 || r.failing.Load(), Dropped: r.totalDropped.Load() + pending}
 }
 
 func (r *Recorder) run() {
@@ -238,6 +257,7 @@ func (r *Recorder) noteFailure(start time.Time, n int64, err error) {
 		r.failReason = err.Error()
 	}
 	r.failed += n
+	r.failing.Store(true)
 }
 
 // writeFailGap writes one gap for earlier failed writes, once writing works.
@@ -253,6 +273,7 @@ func (r *Recorder) writeFailGap() {
 		return
 	}
 	r.failed = 0
+	r.failing.Store(false)
 }
 
 func (r *Recorder) actor() *adr.Actor {
@@ -267,6 +288,7 @@ func (r *Recorder) handle(ex *proxy.Exchange) error {
 	reqBody := decode(ex.ReqBody, ex.ReqHeader)
 	respBody := decode(ex.RespBody, ex.RespHeader)
 	call := providers.Parse(ex.Provider, ex.Path, reqBody, respBody)
+	reported, onBehalfOf := r.identity(ex.ReqHeader, call.Identity)
 
 	var blobs []adr.Blob
 	if len(reqBody) > 0 {
@@ -305,6 +327,7 @@ func (r *Recorder) handle(ex *proxy.Exchange) error {
 		RequestHeaders:    cleanHeaders(ex.ReqHeader),
 		ResponseHeaders:   cleanHeaders(ex.RespHeader),
 		Traceparent:       clean(ex.ReqHeader.Get("traceparent")),
+		ReportedIdentity:  reported,
 	}
 	for _, tc := range call.ToolCalls {
 		body.ToolCalls = append(body.ToolCalls, clean(tc.ID))
@@ -316,6 +339,7 @@ func (r *Recorder) handle(ex *proxy.Exchange) error {
 	rec, err := r.store.Append(adr.Event{
 		Type:        TypeModelCall,
 		Actor:       r.actor(),
+		OnBehalfOf:  onBehalfOf,
 		Action:      action,
 		Decision:    &adr.Decision{Outcome: "observed"},
 		Blobs:       blobs,
@@ -328,12 +352,12 @@ func (r *Recorder) handle(ex *proxy.Exchange) error {
 	r.modelCalls.Add(1)
 
 	for _, tr := range call.ToolResults {
-		if err := r.toolResult(rec, tr); err != nil {
+		if err := r.toolResult(rec, tr, onBehalfOf); err != nil {
 			return err
 		}
 	}
 	for _, tc := range call.ToolCalls {
-		if err := r.toolRequested(rec, tc); err != nil {
+		if err := r.toolRequested(rec, tc, onBehalfOf); err != nil {
 			return err
 		}
 	}
@@ -362,18 +386,62 @@ type modelCallBody struct {
 	RequestHeaders    map[string]string `json:"request_headers,omitzero"`
 	ResponseHeaders   map[string]string `json:"response_headers,omitzero"`
 	Traceparent       string            `json:"traceparent,omitzero"`
+	ReportedIdentity  []reportedID      `json:"reported_identity,omitzero"`
 }
 
-func (r *Recorder) toolRequested(call adr.Record, tc providers.ToolCall) error {
+type reportedID struct {
+	Source string `json:"source"`
+	ID     string `json:"id"`
+}
+
+// Limits on identities reported by the app (decision 0006).
+const (
+	maxIdentities  = 8
+	maxIdentityLen = 256
+)
+
+// identity collects who the app says the call was made for: configured
+// headers first, then fields from the body. The first one becomes
+// on_behalf_of, never verified.
+func (r *Recorder) identity(h http.Header, fromBody []providers.Reported) ([]reportedID, *adr.Identity) {
+	var out []reportedID
+	add := func(source, v string) {
+		if len(out) >= maxIdentities {
+			return
+		}
+		v = strings.TrimSpace(strings.Map(func(c rune) rune {
+			if unicode.IsControl(c) {
+				return -1
+			}
+			return c
+		}, truncate(clean(v), maxIdentityLen)))
+		if v != "" {
+			out = append(out, reportedID{Source: truncate(clean(source), maxIdentityLen), ID: v})
+		}
+	}
+	for _, name := range r.opts.IdentityHeaders {
+		add("header:"+http.CanonicalHeaderKey(name), h.Get(name))
+	}
+	for _, rep := range fromBody {
+		add(rep.Source, rep.ID)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, &adr.Identity{ID: out[0].ID, Verified: false}
+}
+
+func (r *Recorder) toolRequested(call adr.Record, tc providers.ToolCall, onBehalfOf *adr.Identity) error {
 	if tc.ID != "" {
 		r.toolNames[tc.ID] = tc.Name
 	}
 	args := clean(tc.Arguments)
 	_, err := r.store.Append(adr.Event{
-		Type:     TypeToolRequested,
-		Actor:    r.actor(),
-		Action:   &adr.Action{Kind: "tool_call", Name: nonEmpty(truncate(clean(tc.Name), 256), "unknown"), ArgsRawHash: hashOf([]byte(tc.Arguments))},
-		Decision: &adr.Decision{Outcome: "observed"},
+		Type:       TypeToolRequested,
+		Actor:      r.actor(),
+		OnBehalfOf: onBehalfOf,
+		Action:     &adr.Action{Kind: "tool_call", Name: nonEmpty(truncate(clean(tc.Name), 256), "unknown"), ArgsRawHash: hashOf([]byte(tc.Arguments))},
+		Decision:   &adr.Decision{Outcome: "observed"},
 		Body: map[string]string{
 			"tool_call_id":  clean(tc.ID),
 			"tool_name":     clean(tc.Name),
@@ -390,7 +458,7 @@ func (r *Recorder) toolRequested(call adr.Record, tc providers.ToolCall) error {
 
 // toolResult records a tool's output the first time its call ID is seen:
 // agents resend the whole conversation on every request.
-func (r *Recorder) toolResult(call adr.Record, tr providers.ToolResult) error {
+func (r *Recorder) toolResult(call adr.Record, tr providers.ToolResult, onBehalfOf *adr.Identity) error {
 	if r.seenResults[tr.ID] {
 		return nil
 	}
@@ -400,10 +468,11 @@ func (r *Recorder) toolResult(call adr.Record, tr providers.ToolResult) error {
 	}
 	hash := hashOf(tr.Content)
 	_, err := r.store.Append(adr.Event{
-		Type:     TypeToolResult,
-		Actor:    r.actor(),
-		Action:   &adr.Action{Kind: "tool_call", Name: nonEmpty(truncate(clean(name), 256), "unknown")},
-		Decision: &adr.Decision{Outcome: "observed"},
+		Type:       TypeToolResult,
+		Actor:      r.actor(),
+		OnBehalfOf: onBehalfOf,
+		Action:     &adr.Action{Kind: "tool_call", Name: nonEmpty(truncate(clean(name), 256), "unknown")},
+		Decision:   &adr.Decision{Outcome: "observed"},
 		Context: []adr.ContextItem{{
 			SourceType:  "tool_result",
 			SourceID:    nonEmpty(truncate(clean(tr.ID), 256), "unknown"),

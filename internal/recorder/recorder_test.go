@@ -270,3 +270,80 @@ func TestHostileBytesDoNotBreakTheChain(t *testing.T) {
 		t.Error("hostile bytes produced a gap instead of a record")
 	}
 }
+
+func TestIdentityReportedByTheApp(t *testing.T) {
+	s, signer := newSession(t)
+	rec := New(s, Options{Actor: adr.Actor{Type: "agent", ID: "helpdesk"}, IdentityHeaders: []string{"x-helpdesk-operator", "X-Missing"}})
+	fakeKey := "sk-proj-" + strings.Repeat("Id7", 10)
+	ex := chatExchange(
+		`{"model":"m","user":"u-42","safety_identifier":"sid-9","metadata":{"user_id":7},"messages":[{"role":"tool","tool_call_id":"c1","content":"r"}]}`,
+		`{"model":"m","choices":[{"message":{"tool_calls":[{"id":"c2","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`)
+	ex.ReqHeader.Set("X-Helpdesk-Operator", "op-alice\x07 "+fakeKey)
+	rec.Submit(ex)
+	// A body field of the wrong type must not spoil the rest of the parse.
+	rec.Submit(chatExchange(`{"model":"m2","user":{"nested":true},"messages":[]}`, `{}`))
+	big := chatExchange(`{"model":"m3","messages":[]}`, `{}`)
+	big.ReqHeader.Set("X-Helpdesk-Operator", strings.Repeat("é", 300))
+	rec.Submit(big)
+	rec.Close()
+	_ = s.Close("completed")
+
+	calls := ofType(readRecords(t, s, signer), TypeModelCall)
+	if len(calls) != 3 {
+		t.Fatalf("model calls = %d", len(calls))
+	}
+	first := calls[0]
+	if first.OnBehalfOf == nil || first.OnBehalfOf.Verified || !strings.HasPrefix(first.OnBehalfOf.ID, "op-alice ") {
+		t.Fatalf("on_behalf_of = %+v", first.OnBehalfOf)
+	}
+	if strings.Contains(string(first.Body), fakeKey) || strings.Contains(first.OnBehalfOf.ID, fakeKey) {
+		t.Error("credential in identity")
+	}
+	var body struct {
+		ReportedIdentity []struct {
+			Source string `json:"source"`
+			ID     string `json:"id"`
+		} `json:"reported_identity"`
+	}
+	if err := json.Unmarshal(first.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	var sources []string
+	for _, r := range body.ReportedIdentity {
+		sources = append(sources, r.Source)
+	}
+	if got := strings.Join(sources, ","); got != "header:X-Helpdesk-Operator,openai.safety_identifier,openai.user" {
+		t.Errorf("sources = %s", got)
+	}
+	for _, r := range readRecords(t, s, signer) {
+		if (r.Type == TypeToolRequested || r.Type == TypeToolResult) && (r.OnBehalfOf == nil || r.OnBehalfOf.ID != first.OnBehalfOf.ID) {
+			t.Errorf("%s on_behalf_of = %+v", r.Type, r.OnBehalfOf)
+		}
+	}
+	if calls[1].OnBehalfOf != nil || calls[1].Action.Name != "m2" {
+		t.Errorf("wrong-typed user: %+v %+v", calls[1].OnBehalfOf, calls[1].Action)
+	}
+	if calls[2].OnBehalfOf == nil || len(calls[2].OnBehalfOf.ID) > maxIdentityLen {
+		t.Errorf("long identity = %+v", calls[2].OnBehalfOf)
+	}
+}
+
+func TestHealth(t *testing.T) {
+	s, _ := newSession(t)
+	b := &blockingStore{Session: s, entered: make(chan struct{}), release: make(chan struct{})}
+	rec := New(b, Options{QueueSize: 1})
+	rec.Submit(chatExchange(`{}`, `{}`))
+	<-b.entered
+	for range 5 {
+		rec.Submit(chatExchange(`{}`, `{}`))
+	}
+	if h := rec.Health(); !h.Degraded || h.Dropped == 0 {
+		t.Errorf("health while dropping = %+v", h)
+	}
+	close(b.release)
+	rec.Close()
+	_ = s.Close("completed")
+	if h := rec.Health(); h.Degraded || h.Dropped == 0 {
+		t.Errorf("health after the gap was written = %+v", h)
+	}
+}
