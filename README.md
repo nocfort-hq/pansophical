@@ -4,7 +4,7 @@
 
 Pansophical is a free, single-binary command-line tool that records every model call and tool call an AI agent makes, with no code change. It also reads the OpenTelemetry traces your agent framework already sends, and turns the run into a signed, tamper-evident record and an offline HTML report.
 
-> **Status: early development.** `record`, `verify` and `sessions` work for apps that call OpenAI, Anthropic, OpenAI-compatible APIs or Ollama. OpenTelemetry, MCP and the HTML report come next. Recordings use the [NOCFort ADR](nocfort-adr/README.md) format. Follow the [CHANGELOG](CHANGELOG.md) for progress.
+> **Status: early development.** `record`, `verify` and `sessions` work for apps that call OpenAI, Anthropic, OpenAI-compatible APIs or Ollama, and `record` also receives OpenTelemetry traces. MCP and the HTML report come next. Recordings use the [NOCFort ADR](nocfort-adr/README.md) format. Follow the [CHANGELOG](CHANGELOG.md) for progress.
 
 ## Try it
 
@@ -15,7 +15,7 @@ go build ./cmd/pansophical
 ./pansophical verify 20261203-101500-1a2b3c4d   # checks nothing was changed
 ```
 
-`record` points your agent's model SDKs at a local proxy by setting `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `OLLAMA_HOST` for the agent only. If you already set one of these (for DeepSeek, vLLM, LiteLLM or a remote Ollama), calls still go there. API keys are passed through to the provider and never written to disk. How it works: [decision note 0003](docs/decisions/0003-model-proxy-and-record.md).
+`record` points your agent's model SDKs at a local proxy by setting `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `OLLAMA_HOST` for the agent only. If you already set one of these (for DeepSeek, vLLM, LiteLLM or a remote Ollama), calls still go there. It also sets `OTEL_EXPORTER_OTLP_ENDPOINT`, so agent frameworks that send OpenTelemetry traces (OpenLLMetry, OpenInference, Spring AI and others) report their agents, tools and retrieval steps into the same recording; `--no-otel` turns that off. API keys are passed through to the provider and never written to disk. How it works: [decision note 0003](docs/decisions/0003-model-proxy-and-record.md).
 
 ## What it will do (v0.1)
 

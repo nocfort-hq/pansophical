@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- OpenTelemetry receiver in `pansophical record`: OTLP traces over HTTP (protobuf or JSON) and gRPC on one local port. GenAI spans (OpenTelemetry GenAI conventions, OpenInference, OpenLLMetry) are recorded as model call, tool call, agent and retrieval records, with the whole span stored as a blob. `--no-otel` leaves the app's OTLP settings alone. Decision note 0004.
 - `pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR] -- CMD`: runs CMD with its OpenAI, Anthropic, OpenAI-compatible and Ollama calls sent through a local proxy (streaming passes through as it arrives), records each call, the tools the model asked for and the tool results sent back, seals the recording when CMD exits and returns CMD's exit code. Credentials are scrubbed before anything is written.
 - `pansophical verify [--key FILE] SESSION`: checks the signed chain across all parts and every stored request and response body.
 - `pansophical sessions` and `pansophical sessions prune --older-than DUR`.

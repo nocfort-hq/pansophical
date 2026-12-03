@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nocfort-hq/pansophical/internal/otel"
 	"github.com/nocfort-hq/pansophical/internal/proxy"
 	"github.com/nocfort-hq/pansophical/internal/recorder"
 	"github.com/nocfort-hq/pansophical/internal/scrub"
@@ -44,6 +45,7 @@ const (
 
 type recordFlags struct {
 	out, key, rotate, rotateSize, keep string
+	noOTel                             bool
 	cmd                                []string
 }
 
@@ -56,6 +58,7 @@ func parseRecordFlags(args []string, stderr io.Writer) (recordFlags, bool) {
 	fs.StringVar(&f.rotate, "rotate", "", "start a new part after this long, for example 1h")
 	fs.StringVar(&f.rotateSize, "rotate-size", "", "start a new part at this size, for example 100MB")
 	fs.StringVar(&f.keep, "keep", "", "first delete recordings older than this, for example 14d")
+	fs.BoolVar(&f.noOTel, "no-otel", false, "do not receive OpenTelemetry traces; leave the app's OTLP settings alone")
 	if err := fs.Parse(args); err != nil {
 		return f, false
 	}
@@ -134,11 +137,21 @@ func record(args []string, stderr io.Writer) int {
 	actor := adr.Actor{Type: "agent", ID: truncateID(filepath.Base(f.cmd[0]))}
 	rec := recorder.New(sess, recorder.Options{Actor: actor})
 
-	px, err := startProxies(ups, rec.Submit)
+	var spanSink otel.Sink
+	if !f.noOTel {
+		spanSink = rec.SubmitSpans
+	}
+	px, err := startProxies(ups, rec.Submit, spanSink)
 	if err != nil {
 		rec.Close()
 		errorf(stderr, "record: %v", errors.Join(err, sess.Close("error")))
 		return exitUsage
+	}
+
+	if px.receiver != nil {
+		if old := firstEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"); old != "" {
+			errorf(stderr, "OpenTelemetry traces from this run go to Pansophical instead of %s (use --no-otel to keep your setting)", scrub.String(old))
+		}
 	}
 
 	code, runErr := runChild(f.cmd, px, ups, sess, &actor)
@@ -152,9 +165,10 @@ func record(args []string, stderr io.Writer) int {
 	if closeErr != nil {
 		errorf(stderr, "record: could not seal the recording: %v", closeErr)
 	}
-	errorf(stderr, "recorded %d model call(s) and %d tool call(s) in %s", stats.ModelCalls, stats.ToolCalls, sess.Dir())
+	errorf(stderr, "recorded %d model call(s), %d tool call(s) and %d OpenTelemetry span(s) in %s",
+		stats.ModelCalls, stats.ToolCalls, stats.Spans, sess.Dir())
 	if stats.Dropped > 0 {
-		errorf(stderr, "warning: %d model call(s) could not be recorded (marked as a gap in the recording)", stats.Dropped)
+		errorf(stderr, "warning: %d model call(s) or span(s) could not be recorded (marked as a gap in the recording)", stats.Dropped)
 	}
 	return code
 }
@@ -234,10 +248,13 @@ func ollamaURL(v string) (*url.URL, error) {
 }
 
 type proxies struct {
-	secret       string
-	main, ollama net.Listener
-	servers      []*http.Server
+	secret             string
+	main, ollama, otlp net.Listener
+	servers            []*http.Server
+	receiver           *otel.Receiver // nil with --no-otel
 }
+
+func (p *proxies) otlpEndpoint() string { return "http://" + p.otlp.Addr().String() }
 
 func (p *proxies) openAIBase() string {
 	return "http://" + p.main.Addr().String() + "/" + p.secret + "/openai"
@@ -255,9 +272,12 @@ func (p *proxies) shutdown() {
 			_ = s.Close()
 		}
 	}
+	if p.receiver != nil {
+		p.receiver.Stop()
+	}
 }
 
-func startProxies(u upstreams, sink proxy.Sink) (*proxies, error) {
+func startProxies(u upstreams, sink proxy.Sink, spans otel.Sink) (*proxies, error) {
 	var secret [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
 		return nil, fmt.Errorf("proxy secret: %w", err)
@@ -285,34 +305,55 @@ func startProxies(u upstreams, sink proxy.Sink) (*proxies, error) {
 	if p.ollama, err = lc.Listen(context.Background(), "tcp", "127.0.0.1:0"); err != nil {
 		return nil, errors.Join(fmt.Errorf("start proxy: %w", err), p.main.Close())
 	}
-	for _, pair := range []struct {
+	type served struct {
 		l net.Listener
-		h http.Handler
-	}{{p.main, mainH}, {p.ollama, ollamaH}} {
-		s := &http.Server{Handler: pair.h, ReadHeaderTimeout: 30 * time.Second}
-		p.servers = append(p.servers, s)
-		go func() { _ = s.Serve(pair.l) }()
+		s *http.Server
+	}
+	all := []served{
+		{p.main, &http.Server{Handler: mainH, ReadHeaderTimeout: 30 * time.Second}},
+		{p.ollama, &http.Server{Handler: ollamaH, ReadHeaderTimeout: 30 * time.Second}},
+	}
+	if spans != nil {
+		if p.otlp, err = lc.Listen(context.Background(), "tcp", "127.0.0.1:0"); err != nil {
+			return nil, errors.Join(fmt.Errorf("start OpenTelemetry receiver: %w", err), p.main.Close(), p.ollama.Close())
+		}
+		p.receiver = otel.New(spans, nil)
+		all = append(all, served{p.otlp, p.receiver.Server()})
+	}
+	for _, x := range all {
+		p.servers = append(p.servers, x.s)
+		go func() { _ = x.s.Serve(x.l) }()
 	}
 	return p, nil
 }
 
-// childEnv is the parent's environment with the three base URLs replaced.
+// childEnv is the parent's environment with the base URLs (and, unless
+// --no-otel, the OTLP endpoint) replaced.
 func childEnv(p *proxies) []string {
 	set := map[string]string{
 		"OPENAI_BASE_URL":    p.openAIBase(),
 		"ANTHROPIC_BASE_URL": p.anthropicBase(),
 		"OLLAMA_HOST":        p.ollama.Addr().String(),
 	}
+	drop := []string{}
+	if p.receiver != nil {
+		set["OTEL_EXPORTER_OTLP_ENDPOINT"] = p.otlpEndpoint()
+		set["OTEL_EXPORTER_OTLP_INSECURE"] = "true"
+		drop = append(drop, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_INSECURE")
+	}
+	for name := range set {
+		drop = append(drop, name)
+	}
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		drop := false
-		for name := range set {
+		keep := true
+		for _, name := range drop {
 			if strings.EqualFold(k, name) {
-				drop = true
+				keep = false
 			}
 		}
-		if !drop {
+		if keep {
 			env = append(env, kv)
 		}
 	}
@@ -341,6 +382,7 @@ func runChild(argv []string, p *proxies, u upstreams, sess *session.Session, act
 			"command": scrub.Args(argv),
 			"pid":     pid,
 			"os":      runtime.GOOS + "/" + runtime.GOARCH,
+			"otlp":    otlpInfo(p),
 			"proxy": map[string]string{
 				"openai":    strings.Replace(p.openAIBase(), p.secret, "[secret]", 1),
 				"anthropic": strings.Replace(p.anthropicBase(), p.secret, "[secret]", 1),
@@ -368,10 +410,32 @@ func runChild(argv []string, p *proxies, u upstreams, sess *session.Session, act
 	waitErr := cmd.Wait()
 	stop()
 	code, detail := exitStatus(cmd.ProcessState, waitErr)
-	if _, err := sess.Append(exitEvent(actor, code, time.Since(start), detail)); err != nil {
+	ev := exitEvent(actor, code, time.Since(start), detail)
+	if p.receiver != nil {
+		c := p.receiver.Counts()
+		body, _ := ev.Body.(map[string]any)
+		body["otlp"] = map[string]int64{"spans": c.Spans, "rejected_spans": c.Rejected, "log_records": c.LogRecords, "metric_requests": c.MetricRequests}
+	}
+	if _, err := sess.Append(ev); err != nil {
 		return code, err //nolint:wrapcheck // session errors are prefixed
 	}
 	return code, nil
+}
+
+func otlpInfo(p *proxies) string {
+	if p.receiver == nil {
+		return "off"
+	}
+	return p.otlpEndpoint()
+}
+
+func firstEnv(names ...string) string {
+	for _, n := range names {
+		if v := os.Getenv(n); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func exitEvent(actor *adr.Actor, code int, d time.Duration, detail string) adr.Event {
