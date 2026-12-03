@@ -1,6 +1,6 @@
 # 0002. NOCFort ADR v0.1: record format, hash chain, signatures and verifier
 
-Status: Proposed
+Status: Accepted (Vignesh, 2026-12-03)
 Date: 2026-12-01
 
 ## Context

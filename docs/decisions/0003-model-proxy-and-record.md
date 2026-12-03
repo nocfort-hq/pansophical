@@ -1,6 +1,6 @@
 # 0003. Model proxy, `pansophical record`, sessions on disk
 
-Status: Proposed
+Status: Accepted (Vignesh, 2026-12-03)
 Date: 2026-12-03
 
 ## Context
