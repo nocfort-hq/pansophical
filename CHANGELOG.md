@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR] -- CMD`: runs CMD with its OpenAI, Anthropic, OpenAI-compatible and Ollama calls sent through a local proxy (streaming passes through as it arrives), records each call, the tools the model asked for and the tool results sent back, seals the recording when CMD exits and returns CMD's exit code. Credentials are scrubbed before anything is written.
+- `pansophical verify [--key FILE] SESSION`: checks the signed chain across all parts and every stored request and response body.
+- `pansophical sessions` and `pansophical sessions prune --older-than DUR`.
+- Decision note 0003: model proxy, `record` and sessions on disk.
 - NOCFort ADR v0.1 (draft): record format specification (`nocfort-adr/SPEC.md`) with the optional `context` field, a non-normative JSON Schema, and 21 published conformance test vectors.
 - Go library `nocfort-adr/adr`: chain writer with rotation into parts, gap and seal records; offline verifier that reports edited, deleted, inserted, reordered and cut-off records, wrong signers and format violations; Ed25519 key generation and PEM files. Standard library only.
 - `nocfort-adr keygen` and `nocfort-adr verify` commands.
