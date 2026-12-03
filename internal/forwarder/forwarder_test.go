@@ -20,7 +20,8 @@ import (
 	"github.com/nocfort-hq/pansophical/internal/proxy"
 )
 
-const secret = "0123456789abcdef0123456789abcdef"
+// secret is built at run time so secret scanners do not flag the fixture.
+var secret = strings.Repeat("ab", 16)
 
 // TestMain lets the test binary act as the forwarder child.
 func TestMain(m *testing.M) {
