@@ -1,0 +1,272 @@
+// Copyright 2026 The Pansophical Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package recorder
+
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/ed25519"
+	"encoding/json/v2"
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nocfort-hq/pansophical/internal/proxy"
+	"github.com/nocfort-hq/pansophical/internal/session"
+	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
+)
+
+func newSession(t *testing.T) (*session.Session, *adr.Ed25519Signer) {
+	t.Helper()
+	signer, err := adr.NewEd25519Signer(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := session.Create(session.Options{Out: t.TempDir(), Signer: signer, Producer: adr.Producer{Name: "pansophical", Version: "test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, signer
+}
+
+func readRecords(t *testing.T, s *session.Session, signer *adr.Ed25519Signer) []adr.Record {
+	t.Helper()
+	parts, err := session.PartFiles(s.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := adr.VerifyFiles(parts, adr.VerifyOptions{TrustedKeys: map[string]ed25519.PublicKey{signer.KeyID(): signer.PublicKey()}})
+	if err != nil || !rep.Intact() {
+		t.Fatalf("verify: %v %+v", err, rep)
+	}
+	var recs []adr.Record
+	for _, p := range parts {
+		data, _ := os.ReadFile(p) //nolint:gosec // test paths
+		for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
+			var r adr.Record
+			if err := json.Unmarshal(line, &r); err != nil {
+				t.Fatal(err)
+			}
+			recs = append(recs, r)
+		}
+	}
+	return recs
+}
+
+func ofType(recs []adr.Record, typ string) []adr.Record {
+	var out []adr.Record
+	for _, r := range recs {
+		if r.Type == typ {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func chatExchange(req, resp string) *proxy.Exchange {
+	return &proxy.Exchange{
+		Provider: "openai", Method: "POST", Path: "/chat/completions", Upstream: "https://api.openai.com/v1",
+		ReqHeader:  http.Header{"Content-Type": {"application/json"}, "Authorization": {"Bearer sk-proj-" + strings.Repeat("Q", 30)}, "Traceparent": {"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}},
+		ReqBody:    []byte(req),
+		Status:     200,
+		RespHeader: http.Header{"Content-Type": {"application/json"}, "X-Request-Id": {"req_9"}},
+		RespBody:   []byte(resp),
+		Start:      time.Now(),
+		Duration:   15 * time.Millisecond,
+	}
+}
+
+func TestModelCallsToolsAndDedup(t *testing.T) {
+	s, signer := newSession(t)
+	r := New(s, Options{Actor: adr.Actor{Type: "agent", ID: "agent.py", Verified: true}})
+
+	r.Submit(chatExchange(
+		`{"model":"gpt-x","messages":[{"role":"user","content":"weather?"}],"tools":[{"type":"function","function":{"name":"get_weather"}}]}`,
+		`{"model":"gpt-x","choices":[{"index":0,"finish_reason":"tool_calls","message":{"tool_calls":[{"id":"call_1","function":{"name":"get_weather","arguments":"{\"city\":\"Paris\"}"}}]}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`))
+	follow := `{"model":"gpt-x","messages":[{"role":"user","content":"weather?"},{"role":"assistant","tool_calls":[{"id":"call_1"}]},{"role":"tool","tool_call_id":"call_1","content":"sunny"}]}`
+	r.Submit(chatExchange(follow, `{"choices":[{"index":0,"finish_reason":"stop","message":{"content":"Sunny"}}]}`))
+	r.Submit(chatExchange(follow+" ", `{"choices":[]}`)) // the same tool result resent
+	stats := r.Close()
+	if err := s.Close("completed"); err != nil {
+		t.Fatal(err)
+	}
+	if stats.ModelCalls != 3 || stats.ToolCalls != 1 || stats.Dropped != 0 {
+		t.Errorf("stats = %+v", stats)
+	}
+
+	recs := readRecords(t, s, signer)
+	calls := ofType(recs, TypeModelCall)
+	if len(calls) != 3 {
+		t.Fatalf("model calls = %d", len(calls))
+	}
+	first := calls[0]
+	if first.Actor == nil || first.Actor.Verified || first.Actor.ID != "agent.py" {
+		t.Errorf("actor = %+v", first.Actor)
+	}
+	if first.Decision.Outcome != "observed" || first.Action.Kind != "model_call" || first.Action.Name != "gpt-x" {
+		t.Errorf("action/decision = %+v %+v", first.Action, first.Decision)
+	}
+	if first.Correlation == nil || first.Correlation.TraceID != "0af7651916cd43dd8448eb211c80319c" || first.Correlation.RequestID != "req_9" {
+		t.Errorf("correlation = %+v", first.Correlation)
+	}
+	var body modelCallBody
+	if err := json.Unmarshal(first.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.API != "openai.chat_completions" || body.InputTokens != 10 || body.OutputTokens != 5 || body.Status != 200 ||
+		body.LatencyMS != 15 || len(body.Tools) != 1 || body.FinishReason != "tool_calls" {
+		t.Errorf("body = %+v", body)
+	}
+	if _, ok := body.RequestHeaders["authorization"]; ok {
+		t.Error("authorization header recorded")
+	}
+	if len(first.Blobs) != 2 {
+		t.Fatalf("blobs = %+v", first.Blobs)
+	}
+	for _, b := range first.Blobs {
+		data, err := session.ReadBlob(s.Dir(), b.Hash)
+		if err != nil || int64(len(data)) != b.Size {
+			t.Errorf("blob %s: %v", b.Hash, err)
+		}
+	}
+
+	req := ofType(recs, TypeToolRequested)
+	if len(req) != 1 || req[0].Action.Name != "get_weather" || req[0].Action.ArgsRawHash != hashOf([]byte(`{"city":"Paris"}`)) {
+		t.Fatalf("tool_requested = %+v", req)
+	}
+	res := ofType(recs, TypeToolResult)
+	if len(res) != 1 {
+		t.Fatalf("tool_result records = %d, want 1 (deduplicated)", len(res))
+	}
+	if res[0].Action.Name != "get_weather" || res[0].Context[0].SourceID != "call_1" || res[0].Context[0].ContentHash != hashOf([]byte(`"sunny"`)) {
+		t.Errorf("tool_result = %+v %+v", res[0].Action, res[0].Context)
+	}
+}
+
+func TestGzipResponseIsDecoded(t *testing.T) {
+	s, signer := newSession(t)
+	r := New(s, Options{})
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	_, _ = zw.Write([]byte(`{"model":"gpt-z","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2}}`))
+	_ = zw.Close()
+	ex := chatExchange(`{"model":"gpt-z"}`, "")
+	ex.RespBody = gz.Bytes()
+	ex.RespHeader.Set("Content-Encoding", "gzip")
+	r.Submit(ex)
+	r.Close()
+	_ = s.Close("completed")
+	calls := ofType(readRecords(t, s, signer), TypeModelCall)
+	var body modelCallBody
+	_ = json.Unmarshal(calls[0].Body, &body)
+	if body.OutputTokens != 2 {
+		t.Errorf("gzip body not parsed: %+v", body)
+	}
+}
+
+// blockingStore holds the first Append until released, so the queue fills.
+type blockingStore struct {
+	*session.Session
+	once    sync.Once
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingStore) Append(e adr.Event) (adr.Record, error) {
+	b.once.Do(func() {
+		close(b.entered)
+		<-b.release
+	})
+	return b.Session.Append(e) //nolint:wrapcheck // test
+}
+
+func TestQueueFullBecomesGap(t *testing.T) {
+	s, signer := newSession(t)
+	store := &blockingStore{Session: s, entered: make(chan struct{}), release: make(chan struct{})}
+	r := New(store, Options{QueueSize: 1})
+	r.Submit(chatExchange(`{}`, `{}`)) // taken by the recorder, blocks in Append
+	<-store.entered
+	r.Submit(chatExchange(`{}`, `{}`)) // fills the queue
+	for range 5 {
+		r.Submit(chatExchange(`{}`, `{}`)) // dropped
+	}
+	close(store.release)
+	stats := r.Close()
+	_ = s.Close("completed")
+	if stats.Dropped != 5 || stats.ModelCalls != 2 {
+		t.Errorf("stats = %+v", stats)
+	}
+	parts, _ := session.PartFiles(s.Dir())
+	rep, _ := adr.VerifyFiles(parts, adr.VerifyOptions{TrustedKeys: map[string]ed25519.PublicKey{signer.KeyID(): signer.PublicKey()}})
+	if len(rep.Gaps) != 1 || rep.Gaps[0].Dropped != 5 {
+		t.Errorf("gaps = %+v", rep.Gaps)
+	}
+}
+
+// flakyStore fails or panics on chosen calls.
+type flakyStore struct {
+	*session.Session
+	failAppend int
+	panicBlob  int
+	appends    int
+	blobs      int
+}
+
+func (f *flakyStore) Append(e adr.Event) (adr.Record, error) {
+	f.appends++
+	if f.appends == f.failAppend {
+		return adr.Record{}, errors.New("disk full")
+	}
+	return f.Session.Append(e) //nolint:wrapcheck // test
+}
+
+func (f *flakyStore) PutBlob(role, mt string, data []byte) (adr.Blob, error) {
+	f.blobs++
+	if f.blobs == f.panicBlob {
+		panic("parser bug")
+	}
+	return f.Session.PutBlob(role, mt, data) //nolint:wrapcheck // test
+}
+
+func TestFailuresBecomeGaps(t *testing.T) {
+	s, signer := newSession(t)
+	store := &flakyStore{Session: s, failAppend: 1, panicBlob: 3}
+	r := New(store, Options{})
+	r.Submit(chatExchange(`{}`, `{}`)) // append fails: disk full
+	r.Submit(chatExchange(`{}`, `{}`)) // blob 3 panics
+	r.Submit(chatExchange(`{}`, `{}`)) // fine
+	stats := r.Close()
+	_ = s.Close("completed")
+	recs := readRecords(t, s, signer)
+	gaps := ofType(recs, adr.TypeGap)
+	// Both failures happened before writing worked again: one gap covers them.
+	if len(gaps) != 1 || stats.ModelCalls != 1 {
+		t.Fatalf("gaps = %d, stats = %+v", len(gaps), stats)
+	}
+	var g adr.GapBody
+	if err := json.Unmarshal(gaps[0].Body, &g); err != nil || g.Dropped != 2 || !strings.Contains(g.Reason, "disk full") {
+		t.Errorf("gap = %+v, %v", g, err)
+	}
+}
+
+func TestHostileBytesDoNotBreakTheChain(t *testing.T) {
+	s, signer := newSession(t)
+	r := New(s, Options{})
+	ex := chatExchange(`{"model":"\xff\xfe bad utf8","tools":[{"function":{"name":"x\xc3"}}]}`, "\x00\x01 not json")
+	ex.ReqHeader.Set("X-Weird", "\xff")
+	ex.Err = "upstream said \xff"
+	r.Submit(ex)
+	stats := r.Close()
+	_ = s.Close("completed")
+	if stats.ModelCalls != 1 {
+		t.Errorf("stats = %+v", stats)
+	}
+	if len(ofType(readRecords(t, s, signer), adr.TypeGap)) != 0 {
+		t.Error("hostile bytes produced a gap instead of a record")
+	}
+}

@@ -1,0 +1,444 @@
+// Copyright 2026 The Pansophical Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nocfort-hq/pansophical/internal/proxy"
+	"github.com/nocfort-hq/pansophical/internal/recorder"
+	"github.com/nocfort-hq/pansophical/internal/scrub"
+	"github.com/nocfort-hq/pansophical/internal/session"
+	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
+)
+
+// Upstreams used when the user has not set their own (decision 0003).
+const (
+	defaultOpenAI    = "https://api.openai.com/v1"
+	defaultAnthropic = "https://api.anthropic.com"
+	defaultOllama    = "http://127.0.0.1:11434"
+)
+
+// Event types written by record itself.
+const (
+	typeProcessStart = "pansophical.process_start"
+	typeProcessExit  = "pansophical.process_exit"
+)
+
+type recordFlags struct {
+	out, key, rotate, rotateSize, keep string
+	cmd                                []string
+}
+
+func parseRecordFlags(args []string, stderr io.Writer) (recordFlags, bool) {
+	var f recordFlags
+	fs := flag.NewFlagSet("record", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&f.out, "out", "", "folder for recordings (default $PANSOPHICAL_OUT or ~/.pansophical/sessions)")
+	fs.StringVar(&f.key, "key", "", "private signing key, PEM (default ~/.pansophical/keys/default.key, created on first use)")
+	fs.StringVar(&f.rotate, "rotate", "", "start a new part after this long, for example 1h")
+	fs.StringVar(&f.rotateSize, "rotate-size", "", "start a new part at this size, for example 100MB")
+	fs.StringVar(&f.keep, "keep", "", "first delete recordings older than this, for example 14d")
+	if err := fs.Parse(args); err != nil {
+		return f, false
+	}
+	f.cmd = fs.Args()
+	if len(f.cmd) == 0 {
+		errorf(stderr, "record: give the command to run after --, for example: pansophical record -- python agent.py")
+		return f, false
+	}
+	return f, true
+}
+
+// record runs a command with its model SDKs pointed at the local proxy and
+// returns the command's exit code (2 for Pansophical's own usage errors).
+func record(args []string, stderr io.Writer) int {
+	f, ok := parseRecordFlags(args, stderr)
+	if !ok {
+		return exitUsage
+	}
+	rotateEvery, err := parseAge(f.rotate)
+	if err != nil {
+		errorf(stderr, "record: --rotate: %v", err)
+		return exitUsage
+	}
+	rotateBytes, err := parseSize(f.rotateSize)
+	if err != nil {
+		errorf(stderr, "record: --rotate-size: %v", err)
+		return exitUsage
+	}
+	keep, err := parseAge(f.keep)
+	if err != nil {
+		errorf(stderr, "record: --keep: %v", err)
+		return exitUsage
+	}
+	ups, err := upstreamsFromEnv()
+	if err != nil {
+		errorf(stderr, "record: %v", err)
+		return exitUsage
+	}
+
+	out := f.out
+	if out == "" {
+		if out, err = session.DefaultOut(); err != nil {
+			errorf(stderr, "record: %v", err)
+			return exitUsage
+		}
+	}
+	if err := session.CheckWritable(out); err != nil {
+		errorf(stderr, "record: %v", err)
+		return exitUsage
+	}
+	if keep > 0 {
+		removed, err := session.Prune(out, keep, time.Now())
+		if err != nil {
+			errorf(stderr, "record: --keep: %v", err)
+		} else if len(removed) > 0 {
+			errorf(stderr, "deleted %d recording(s) older than %s", len(removed), f.keep)
+		}
+	}
+	signer, err := loadSigner(f.key, stderr)
+	if err != nil {
+		errorf(stderr, "record: %v", err)
+		return exitUsage
+	}
+
+	sess, err := session.Create(session.Options{
+		Out:         out,
+		Signer:      signer,
+		Producer:    adr.Producer{Name: "pansophical", Version: version},
+		RotateEvery: rotateEvery,
+		RotateBytes: rotateBytes,
+	})
+	if err != nil {
+		errorf(stderr, "record: %v", err)
+		return exitUsage
+	}
+	actor := adr.Actor{Type: "agent", ID: truncateID(filepath.Base(f.cmd[0]))}
+	rec := recorder.New(sess, recorder.Options{Actor: actor})
+
+	px, err := startProxies(ups, rec.Submit)
+	if err != nil {
+		rec.Close()
+		errorf(stderr, "record: %v", errors.Join(err, sess.Close("error")))
+		return exitUsage
+	}
+
+	code, runErr := runChild(f.cmd, px, ups, sess, &actor)
+
+	px.shutdown()
+	stats := rec.Close()
+	closeErr := sess.Close("completed")
+	if runErr != nil {
+		errorf(stderr, "record: %v", runErr)
+	}
+	if closeErr != nil {
+		errorf(stderr, "record: could not seal the recording: %v", closeErr)
+	}
+	errorf(stderr, "recorded %d model call(s) and %d tool call(s) in %s", stats.ModelCalls, stats.ToolCalls, sess.Dir())
+	if stats.Dropped > 0 {
+		errorf(stderr, "warning: %d model call(s) could not be recorded (marked as a gap in the recording)", stats.Dropped)
+	}
+	return code
+}
+
+func loadSigner(keyPath string, stderr io.Writer) (*adr.Ed25519Signer, error) {
+	if keyPath != "" {
+		priv, err := adr.ReadPrivateKeyFile(keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("signing key: %w", err)
+		}
+		return adr.NewEd25519Signer(priv) //nolint:wrapcheck // adr errors are prefixed
+	}
+	privPath, pubPath, err := session.DefaultKeyPaths()
+	if err != nil {
+		return nil, err //nolint:wrapcheck // already descriptive
+	}
+	priv, created, err := session.LoadOrCreateKey(privPath, pubPath)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // already descriptive
+	}
+	if created {
+		errorf(stderr, "created signing key %s (public key %s)", privPath, pubPath)
+	}
+	return adr.NewEd25519Signer(priv) //nolint:wrapcheck // adr errors are prefixed
+}
+
+type upstreams struct {
+	openAI, anthropic, ollama *url.URL
+}
+
+func upstreamsFromEnv() (upstreams, error) {
+	var u upstreams
+	var err error
+	if u.openAI, err = httpURL("OPENAI_BASE_URL", os.Getenv("OPENAI_BASE_URL"), defaultOpenAI); err != nil {
+		return u, err
+	}
+	if u.anthropic, err = httpURL("ANTHROPIC_BASE_URL", os.Getenv("ANTHROPIC_BASE_URL"), defaultAnthropic); err != nil {
+		return u, err
+	}
+	u.ollama, err = ollamaURL(os.Getenv("OLLAMA_HOST"))
+	return u, err
+}
+
+func httpURL(name, v, def string) (*url.URL, error) {
+	if v == "" {
+		v = def
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("%s=%q is not an http(s) URL", name, scrub.String(v))
+	}
+	return u, nil
+}
+
+// ollamaURL reads OLLAMA_HOST the way Ollama clients do: scheme and port
+// are optional, and 0.0.0.0 means this machine.
+func ollamaURL(v string) (*url.URL, error) {
+	if v == "" {
+		v = defaultOllama
+	}
+	if !strings.Contains(v, "://") {
+		v = "http://" + v
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, fmt.Errorf("OLLAMA_HOST=%q is not a host or URL", scrub.String(v))
+	}
+	host, port := u.Hostname(), u.Port()
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	if port == "" {
+		port = "11434"
+	}
+	u.Host = net.JoinHostPort(host, port)
+	return u, nil
+}
+
+type proxies struct {
+	secret       string
+	main, ollama net.Listener
+	servers      []*http.Server
+}
+
+func (p *proxies) openAIBase() string {
+	return "http://" + p.main.Addr().String() + "/" + p.secret + "/openai"
+}
+
+func (p *proxies) anthropicBase() string {
+	return "http://" + p.main.Addr().String() + "/" + p.secret + "/anthropic"
+}
+
+func (p *proxies) shutdown() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, s := range p.servers {
+		if s.Shutdown(ctx) != nil {
+			_ = s.Close()
+		}
+	}
+}
+
+func startProxies(u upstreams, sink proxy.Sink) (*proxies, error) {
+	var secret [16]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return nil, fmt.Errorf("proxy secret: %w", err)
+	}
+	p := &proxies{secret: hex.EncodeToString(secret[:])}
+	mainH, err := proxy.New(proxy.Options{
+		Secret: p.secret,
+		Routes: map[string]proxy.Route{
+			"openai":    {Provider: "openai", Upstream: u.openAI},
+			"anthropic": {Provider: "anthropic", Upstream: u.anthropic},
+		},
+		Sink: sink,
+	})
+	if err != nil {
+		return nil, err //nolint:wrapcheck // prefixed
+	}
+	ollamaH, err := proxy.New(proxy.Options{Single: &proxy.Route{Provider: "ollama", Upstream: u.ollama}, Sink: sink})
+	if err != nil {
+		return nil, err //nolint:wrapcheck // prefixed
+	}
+	lc := net.ListenConfig{}
+	if p.main, err = lc.Listen(context.Background(), "tcp", "127.0.0.1:0"); err != nil {
+		return nil, fmt.Errorf("start proxy: %w", err)
+	}
+	if p.ollama, err = lc.Listen(context.Background(), "tcp", "127.0.0.1:0"); err != nil {
+		return nil, errors.Join(fmt.Errorf("start proxy: %w", err), p.main.Close())
+	}
+	for _, pair := range []struct {
+		l net.Listener
+		h http.Handler
+	}{{p.main, mainH}, {p.ollama, ollamaH}} {
+		s := &http.Server{Handler: pair.h, ReadHeaderTimeout: 30 * time.Second}
+		p.servers = append(p.servers, s)
+		go func() { _ = s.Serve(pair.l) }()
+	}
+	return p, nil
+}
+
+// childEnv is the parent's environment with the three base URLs replaced.
+func childEnv(p *proxies) []string {
+	set := map[string]string{
+		"OPENAI_BASE_URL":    p.openAIBase(),
+		"ANTHROPIC_BASE_URL": p.anthropicBase(),
+		"OLLAMA_HOST":        p.ollama.Addr().String(),
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		drop := false
+		for name := range set {
+			if strings.EqualFold(k, name) {
+				drop = true
+			}
+		}
+		if !drop {
+			env = append(env, kv)
+		}
+	}
+	for k, v := range set {
+		env = append(env, k+"="+v)
+	}
+	return env
+}
+
+func runChild(argv []string, p *proxies, u upstreams, sess *session.Session, actor *adr.Actor) (int, error) {
+	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...) //nolint:gosec // running the user's command is the point
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Env = childEnv(p)
+	start := time.Now()
+	startErr := cmd.Start()
+	pid := int64(0)
+	if startErr == nil {
+		pid = int64(cmd.Process.Pid)
+	}
+	_, err := sess.Append(adr.Event{
+		Type:     typeProcessStart,
+		Actor:    &adr.Actor{Type: "process", ID: actor.ID},
+		Action:   &adr.Action{Kind: "process", Name: actor.ID},
+		Decision: &adr.Decision{Outcome: "observed"},
+		Body: map[string]any{
+			"command": scrub.Args(argv),
+			"pid":     pid,
+			"os":      runtime.GOOS + "/" + runtime.GOARCH,
+			"proxy": map[string]string{
+				"openai":    strings.Replace(p.openAIBase(), p.secret, "[secret]", 1),
+				"anthropic": strings.Replace(p.anthropicBase(), p.secret, "[secret]", 1),
+				"ollama":    p.ollama.Addr().String(),
+			},
+			"upstreams": map[string]string{
+				"openai":    scrub.String(u.openAI.String()),
+				"anthropic": scrub.String(u.anthropic.String()),
+				"ollama":    scrub.String(u.ollama.String()),
+			},
+		},
+	})
+	if err != nil {
+		if startErr == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+		return exitUsage, err //nolint:wrapcheck // session errors are prefixed
+	}
+	if startErr != nil {
+		_, _ = sess.Append(exitEvent(actor, -1, time.Since(start), startErr.Error()))
+		return 127, fmt.Errorf("start %s: %w", argv[0], startErr)
+	}
+	stop := forwardSignals(cmd.Process)
+	waitErr := cmd.Wait()
+	stop()
+	code, detail := exitStatus(cmd.ProcessState, waitErr)
+	if _, err := sess.Append(exitEvent(actor, code, time.Since(start), detail)); err != nil {
+		return code, err //nolint:wrapcheck // session errors are prefixed
+	}
+	return code, nil
+}
+
+func exitEvent(actor *adr.Actor, code int, d time.Duration, detail string) adr.Event {
+	body := map[string]any{"exit_code": int64(code), "duration_ms": d.Milliseconds()}
+	if detail != "" {
+		body["detail"] = scrub.String(detail)
+	}
+	return adr.Event{
+		Type:     typeProcessExit,
+		Actor:    &adr.Actor{Type: "process", ID: actor.ID},
+		Action:   &adr.Action{Kind: "process", Name: actor.ID},
+		Decision: &adr.Decision{Outcome: "observed"},
+		Body:     body,
+	}
+}
+
+func truncateID(s string) string {
+	s = strings.ToValidUTF8(s, "_")
+	if s == "" || s == "." {
+		return "agent"
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return strings.ToValidUTF8(s, "_")
+}
+
+// parseAge reads a duration that also accepts a d (days) suffix: 14d, 12h, 30m.
+func parseAge(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, nil
+	}
+	if n, ok := strings.CutSuffix(s, "d"); ok {
+		days, err := strconv.ParseFloat(n, 64)
+		if err != nil || days <= 0 {
+			return 0, fmt.Errorf("%q is not a positive duration such as 14d or 12h", s)
+		}
+		return time.Duration(days * float64(24*time.Hour)), nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("%q is not a positive duration such as 14d or 12h", s)
+	}
+	return d, nil
+}
+
+// parseSize reads a size such as 100MB, 1GB, 512KB or 4096 (bytes). Units
+// are powers of 1024.
+func parseSize(s string) (int64, error) {
+	if s == "" {
+		return 0, nil
+	}
+	units := []struct {
+		suffix string
+		mult   int64
+	}{{"GB", 1 << 30}, {"MB", 1 << 20}, {"KB", 1 << 10}, {"G", 1 << 30}, {"M", 1 << 20}, {"K", 1 << 10}, {"B", 1}}
+	t := strings.ToUpper(strings.TrimSpace(s))
+	mult := int64(1)
+	for _, u := range units {
+		if n, ok := strings.CutSuffix(t, u.suffix); ok {
+			t, mult = strings.TrimSpace(n), u.mult
+			break
+		}
+	}
+	n, err := strconv.ParseInt(t, 10, 64)
+	if err != nil || n <= 0 || n > (1<<62)/mult {
+		return 0, fmt.Errorf("%q is not a size such as 100MB", s)
+	}
+	return n * mult, nil
+}

@@ -1,0 +1,476 @@
+// Copyright 2026 The Pansophical Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package recorder turns proxied exchanges into NOCFort ADR events. It runs
+// on its own goroutine behind a bounded queue: when the queue is full,
+// exchanges are dropped and counted, and the count is written as an adr.gap
+// record, so the agent never waits on the recorder.
+package recorder
+
+import (
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nocfort-hq/pansophical/internal/providers"
+	"github.com/nocfort-hq/pansophical/internal/proxy"
+	"github.com/nocfort-hq/pansophical/internal/scrub"
+	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
+)
+
+// Event types written by the recorder.
+const (
+	TypeModelCall     = "pansophical.model_call"
+	TypeToolRequested = "pansophical.tool_requested"
+	TypeToolResult    = "pansophical.tool_result"
+)
+
+// DefaultQueueSize is how many exchanges can wait for the recorder.
+const DefaultQueueSize = 1024
+
+// maxDecodedBytes caps decompressed bodies.
+const maxDecodedBytes = 64 << 20
+
+// Store is the part of session.Session the recorder uses.
+type Store interface {
+	Append(e adr.Event) (adr.Record, error)
+	Gap(start, end time.Time, dropped int64, reason string) error
+	PutBlob(role, mediaType string, data []byte) (adr.Blob, error)
+}
+
+// Options configures a Recorder.
+type Options struct {
+	// Actor is written on every event (Verified is forced to false).
+	Actor adr.Actor
+	// QueueSize defaults to DefaultQueueSize.
+	QueueSize int
+	// Clock defaults to time.Now.
+	Clock func() time.Time
+}
+
+// Stats counts what the recorder did.
+type Stats struct {
+	ModelCalls int64
+	ToolCalls  int64
+	Dropped    int64
+}
+
+// Recorder writes exchanges to a Store.
+type Recorder struct {
+	store Store
+	opts  Options
+	queue chan *proxy.Exchange
+	done  chan struct{}
+	once  sync.Once
+
+	dropped      atomic.Int64
+	totalDropped atomic.Int64
+	dropMu       sync.Mutex
+	dropStart    time.Time
+
+	// owned by the run goroutine
+	seenResults map[string]bool
+	toolNames   map[string]string
+	failed      int64
+	failStart   time.Time
+	failReason  string
+	modelCalls  atomic.Int64
+	toolCalls   atomic.Int64
+}
+
+// New starts a Recorder.
+func New(store Store, opts Options) *Recorder {
+	if opts.QueueSize <= 0 {
+		opts.QueueSize = DefaultQueueSize
+	}
+	if opts.Clock == nil {
+		opts.Clock = time.Now
+	}
+	opts.Actor.Verified = false
+	r := &Recorder{
+		store:       store,
+		opts:        opts,
+		queue:       make(chan *proxy.Exchange, opts.QueueSize),
+		done:        make(chan struct{}),
+		seenResults: map[string]bool{},
+		toolNames:   map[string]string{},
+	}
+	go r.run()
+	return r
+}
+
+// Submit queues an exchange without blocking. It is a proxy.Sink.
+func (r *Recorder) Submit(ex *proxy.Exchange) {
+	select {
+	case r.queue <- ex:
+	default:
+		r.dropMu.Lock()
+		if r.dropped.Load() == 0 {
+			r.dropStart = ex.Start
+		}
+		r.dropped.Add(1)
+		r.dropMu.Unlock()
+	}
+}
+
+// Close stops accepting exchanges, writes everything queued and returns
+// once done. Submit must not be called after Close.
+func (r *Recorder) Close() Stats {
+	r.once.Do(func() { close(r.queue) })
+	<-r.done
+	return Stats{ModelCalls: r.modelCalls.Load(), ToolCalls: r.toolCalls.Load(), Dropped: r.totalDropped.Load()}
+}
+
+func (r *Recorder) run() {
+	defer close(r.done)
+	for ex := range r.queue {
+		r.writeDropGap()
+		r.handleSafely(ex)
+	}
+	r.writeDropGap()
+	r.writeFailGap()
+}
+
+func (r *Recorder) writeDropGap() {
+	r.dropMu.Lock()
+	n := r.dropped.Swap(0)
+	start := r.dropStart
+	r.dropMu.Unlock()
+	if n == 0 {
+		return
+	}
+	r.totalDropped.Add(n)
+	if err := r.store.Gap(start, r.opts.Clock(), n, "recorder queue full: model calls dropped"); err != nil {
+		r.noteFailure(start, n, err)
+	}
+}
+
+// handleSafely records one exchange; a panic in a parser becomes a gap.
+func (r *Recorder) handleSafely(ex *proxy.Exchange) {
+	defer func() {
+		if p := recover(); p != nil {
+			r.noteFailure(ex.Start, 1, fmt.Errorf("recorder error: %v", p))
+			r.writeFailGap()
+		}
+	}()
+	if err := r.handle(ex); err != nil {
+		r.noteFailure(ex.Start, 1, err)
+		return
+	}
+	r.writeFailGap()
+}
+
+func (r *Recorder) noteFailure(start time.Time, n int64, err error) {
+	if r.failed == 0 {
+		r.failStart = start
+		r.failReason = err.Error()
+	}
+	r.failed += n
+}
+
+// writeFailGap writes one gap for earlier failed writes, once writing works.
+func (r *Recorder) writeFailGap() {
+	if r.failed == 0 {
+		return
+	}
+	reason := r.failReason
+	if len(reason) > 1000 {
+		reason = reason[:1000]
+	}
+	if err := r.store.Gap(r.failStart, r.opts.Clock(), r.failed, "could not record: "+reason); err != nil {
+		return
+	}
+	r.failed = 0
+}
+
+func (r *Recorder) actor() *adr.Actor {
+	if r.opts.Actor.ID == "" {
+		return nil
+	}
+	a := r.opts.Actor
+	return &a
+}
+
+func (r *Recorder) handle(ex *proxy.Exchange) error {
+	reqBody := decode(ex.ReqBody, ex.ReqHeader)
+	respBody := decode(ex.RespBody, ex.RespHeader)
+	call := providers.Parse(ex.Provider, ex.Path, reqBody, respBody)
+
+	var blobs []adr.Blob
+	if len(reqBody) > 0 {
+		b, err := r.store.PutBlob("request", mediaType(ex.ReqHeader), scrub.Bytes(reqBody))
+		if err != nil {
+			return err //nolint:wrapcheck // session errors are already prefixed
+		}
+		blobs = append(blobs, b)
+	}
+	if len(respBody) > 0 {
+		b, err := r.store.PutBlob("response", mediaType(ex.RespHeader), scrub.Bytes(respBody))
+		if err != nil {
+			return err //nolint:wrapcheck // session errors are already prefixed
+		}
+		blobs = append(blobs, b)
+	}
+
+	body := modelCallBody{
+		Provider:          ex.Provider,
+		API:               call.API,
+		Model:             clean(call.Model),
+		Stream:            call.Stream,
+		Method:            ex.Method,
+		Path:              clean(ex.Path),
+		Upstream:          ex.Upstream,
+		Status:            int64(ex.Status),
+		LatencyMS:         ex.Duration.Milliseconds(),
+		FirstByteMS:       ex.FirstByte.Milliseconds(),
+		InputTokens:       call.InputTokens,
+		OutputTokens:      call.OutputTokens,
+		Tools:             cleanAll(call.Tools),
+		FinishReason:      clean(call.FinishReason),
+		Error:             clean(ex.Err),
+		RequestTruncated:  ex.ReqTrunc,
+		ResponseTruncated: ex.RespTrunc,
+		RequestHeaders:    cleanHeaders(ex.ReqHeader),
+		ResponseHeaders:   cleanHeaders(ex.RespHeader),
+		Traceparent:       clean(ex.ReqHeader.Get("traceparent")),
+	}
+	for _, tc := range call.ToolCalls {
+		body.ToolCalls = append(body.ToolCalls, clean(tc.ID))
+	}
+	action := &adr.Action{Kind: "model_call", Target: ex.Upstream}
+	if call.Model != "" {
+		action.Name = truncate(clean(call.Model), 256)
+	}
+	rec, err := r.store.Append(adr.Event{
+		Type:        TypeModelCall,
+		Actor:       r.actor(),
+		Action:      action,
+		Decision:    &adr.Decision{Outcome: "observed"},
+		Blobs:       blobs,
+		Correlation: correlation(ex),
+		Body:        body,
+	})
+	if err != nil {
+		return err //nolint:wrapcheck // session errors are already prefixed
+	}
+	r.modelCalls.Add(1)
+
+	for _, tr := range call.ToolResults {
+		if err := r.toolResult(rec, tr); err != nil {
+			return err
+		}
+	}
+	for _, tc := range call.ToolCalls {
+		if err := r.toolRequested(rec, tc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type modelCallBody struct {
+	Provider          string            `json:"provider"`
+	API               string            `json:"api"`
+	Model             string            `json:"model,omitzero"`
+	Stream            bool              `json:"stream"`
+	Method            string            `json:"method"`
+	Path              string            `json:"path"`
+	Upstream          string            `json:"upstream"`
+	Status            int64             `json:"status"`
+	LatencyMS         int64             `json:"latency_ms"`
+	FirstByteMS       int64             `json:"first_byte_ms"`
+	InputTokens       int64             `json:"input_tokens"`
+	OutputTokens      int64             `json:"output_tokens"`
+	Tools             []string          `json:"tools,omitzero"`
+	ToolCalls         []string          `json:"tool_calls,omitzero"`
+	FinishReason      string            `json:"finish_reason,omitzero"`
+	Error             string            `json:"error,omitzero"`
+	RequestTruncated  bool              `json:"request_truncated,omitzero"`
+	ResponseTruncated bool              `json:"response_truncated,omitzero"`
+	RequestHeaders    map[string]string `json:"request_headers,omitzero"`
+	ResponseHeaders   map[string]string `json:"response_headers,omitzero"`
+	Traceparent       string            `json:"traceparent,omitzero"`
+}
+
+func (r *Recorder) toolRequested(call adr.Record, tc providers.ToolCall) error {
+	if tc.ID != "" {
+		r.toolNames[tc.ID] = tc.Name
+	}
+	args := clean(tc.Arguments)
+	_, err := r.store.Append(adr.Event{
+		Type:     TypeToolRequested,
+		Actor:    r.actor(),
+		Action:   &adr.Action{Kind: "tool_call", Name: nonEmpty(truncate(clean(tc.Name), 256), "unknown"), ArgsRawHash: hashOf([]byte(tc.Arguments))},
+		Decision: &adr.Decision{Outcome: "observed"},
+		Body: map[string]string{
+			"tool_call_id":  clean(tc.ID),
+			"tool_name":     clean(tc.Name),
+			"arguments":     args,
+			"model_call_id": call.ID,
+		},
+	})
+	if err != nil {
+		return err //nolint:wrapcheck // session errors are already prefixed
+	}
+	r.toolCalls.Add(1)
+	return nil
+}
+
+// toolResult records a tool's output the first time its call ID is seen:
+// agents resend the whole conversation on every request.
+func (r *Recorder) toolResult(call adr.Record, tr providers.ToolResult) error {
+	if r.seenResults[tr.ID] {
+		return nil
+	}
+	name := tr.Name
+	if name == "" {
+		name = r.toolNames[tr.ID]
+	}
+	hash := hashOf(tr.Content)
+	_, err := r.store.Append(adr.Event{
+		Type:     TypeToolResult,
+		Actor:    r.actor(),
+		Action:   &adr.Action{Kind: "tool_call", Name: nonEmpty(truncate(clean(name), 256), "unknown")},
+		Decision: &adr.Decision{Outcome: "observed"},
+		Context: []adr.ContextItem{{
+			SourceType:  "tool_result",
+			SourceID:    nonEmpty(truncate(clean(tr.ID), 256), "unknown"),
+			ContentHash: hash,
+			Trust:       "untrusted",
+		}},
+		Body: toolResultBody{
+			ToolCallID:  clean(tr.ID),
+			ToolName:    clean(name),
+			ContentHash: hash,
+			Size:        int64(len(tr.Content)),
+			ModelCallID: call.ID,
+		},
+	})
+	if err != nil {
+		return err //nolint:wrapcheck // session errors are already prefixed
+	}
+	r.seenResults[tr.ID] = true
+	return nil
+}
+
+type toolResultBody struct {
+	ToolCallID  string `json:"tool_call_id"`
+	ToolName    string `json:"tool_name,omitzero"`
+	ContentHash string `json:"content_hash"`
+	Size        int64  `json:"size"`
+	ModelCallID string `json:"model_call_id"`
+}
+
+func correlation(ex *proxy.Exchange) *adr.Correlation {
+	var c adr.Correlation
+	// W3C traceparent: version-traceid-parentid-flags.
+	if parts := strings.Split(ex.ReqHeader.Get("traceparent"), "-"); len(parts) == 4 && len(parts[1]) == 32 && len(parts[2]) == 16 {
+		c.TraceID, c.ParentID = parts[1], parts[2]
+	}
+	for _, h := range []string{"x-request-id", "request-id"} {
+		if v := ex.RespHeader.Get(h); v != "" {
+			c.RequestID = truncate(v, 128)
+			break
+		}
+	}
+	if c == (adr.Correlation{}) {
+		return nil
+	}
+	return &c
+}
+
+// decode undoes gzip or deflate content encoding for parsing and storage.
+// Anything else (br, zstd) is kept as sent.
+func decode(b []byte, h http.Header) []byte {
+	if len(b) == 0 || h == nil {
+		return b
+	}
+	var rd io.Reader
+	switch strings.ToLower(strings.TrimSpace(h.Get("Content-Encoding"))) {
+	case "gzip", "x-gzip":
+		zr, err := gzip.NewReader(bytes.NewReader(b))
+		if err != nil {
+			return b
+		}
+		rd = zr
+	case "deflate":
+		rd = flate.NewReader(bytes.NewReader(b))
+	default:
+		return b
+	}
+	out, err := io.ReadAll(io.LimitReader(rd, maxDecodedBytes))
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return b
+	}
+	return out
+}
+
+func mediaType(h http.Header) string {
+	if h == nil {
+		return ""
+	}
+	return truncate(h.Get("Content-Type"), 255)
+}
+
+func hashOf(b []byte) string {
+	s := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(s[:])
+}
+
+// truncate cuts s to at most n bytes of valid UTF-8.
+func truncate(s string, n int) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// clean scrubs secrets and makes s valid UTF-8 for a record.
+func clean(s string) string {
+	return strings.ToValidUTF8(scrub.String(s), "\uFFFD")
+}
+
+func cleanHeaders(h http.Header) map[string]string {
+	m := scrub.Headers(h)
+	for k, v := range m {
+		if !utf8.ValidString(k) {
+			delete(m, k)
+			continue
+		}
+		m[k] = strings.ToValidUTF8(v, "\uFFFD")
+	}
+	return m
+}
+
+func nonEmpty(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+func cleanAll(ss []string) []string {
+	if len(ss) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ss))
+	for _, s := range ss {
+		out = append(out, clean(s))
+	}
+	return out
+}

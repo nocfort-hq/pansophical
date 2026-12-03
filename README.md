@@ -4,7 +4,18 @@
 
 Pansophical is a free, single-binary command-line tool that records every model call and tool call an AI agent makes, with no code change. It also reads the OpenTelemetry traces your agent framework already sends, and turns the run into a signed, tamper-evident record and an offline HTML report.
 
-> **Status: early development.** The recorder is not usable yet. The first piece is here: the [NOCFort ADR](nocfort-adr/README.md) record format, its Go library and the `nocfort-adr verify` command, which Pansophical will use for every recording. Follow the [CHANGELOG](CHANGELOG.md) for progress.
+> **Status: early development.** `record`, `verify` and `sessions` work for apps that call OpenAI, Anthropic, OpenAI-compatible APIs or Ollama. OpenTelemetry, MCP and the HTML report come next. Recordings use the [NOCFort ADR](nocfort-adr/README.md) format. Follow the [CHANGELOG](CHANGELOG.md) for progress.
+
+## Try it
+
+```sh
+go build ./cmd/pansophical
+./pansophical record -- python agent.py     # runs your agent; exits with its exit code
+./pansophical sessions                      # lists recordings in ~/.pansophical/sessions
+./pansophical verify 20261203-101500-1a2b3c4d   # checks nothing was changed
+```
+
+`record` points your agent's model SDKs at a local proxy by setting `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `OLLAMA_HOST` for the agent only. If you already set one of these (for DeepSeek, vLLM, LiteLLM or a remote Ollama), calls still go there. API keys are passed through to the provider and never written to disk. How it works: [decision note 0003](docs/decisions/0003-model-proxy-and-record.md).
 
 ## What it will do (v0.1)
 
