@@ -346,3 +346,13 @@ func newTestServer(t *testing.T, h http.Handler) string {
 	t.Cleanup(s.Close)
 	return s.URL
 }
+
+func TestAgentNameDefaultsToHost(t *testing.T) {
+	host, _ := os.Hostname()
+	if got := agentName(""); host != "" && got != host {
+		t.Errorf("default agent = %q, want host name %q", got, host)
+	}
+	if got := agentName("support-bot"); got != "support-bot" {
+		t.Errorf("agent = %q", got)
+	}
+}

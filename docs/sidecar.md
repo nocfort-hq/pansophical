@@ -7,6 +7,7 @@ pansophical proxy --upstream https://api.openai.com/v1 --rotate 1h --keep 14d
 # prints http://127.0.0.1:7080; set OPENAI_BASE_URL=http://127.0.0.1:7080 in the agent
 ```
 
+- Name the agent with `--agent support-bot`; it is written on every recorded call. Without it, the host name is used (in Kubernetes, the pod name). Names need not be unique: every run gets its own recording.
 - One upstream per proxy. An agent that calls OpenAI and Anthropic runs two proxies on two ports.
 - The provider is guessed from the URL (`api.anthropic.com` is Anthropic, port 11434 is Ollama, anything else is OpenAI-compatible); `--provider` overrides it.
 - Set `--rotate` for long-running services, so each recording part stays a manageable size, and `--keep` to delete old recordings.

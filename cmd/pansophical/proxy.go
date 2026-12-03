@@ -60,7 +60,7 @@ func parseProxyFlags(args []string, stderr io.Writer) (proxyFlags, *url.URL, boo
 	fs.StringVar(&f.provider, "provider", "", "how to read the calls: openai, anthropic or ollama (default: from the upstream URL)")
 	fs.StringVar(&f.listen, "listen", "127.0.0.1:7080", "local address to listen on")
 	fs.StringVar(&f.otlp, "otlp", "", "also receive OpenTelemetry traces at this address, for example 127.0.0.1:4318")
-	fs.StringVar(&f.agent, "agent", "proxy", "name of the agent, written as the actor of each call")
+	fs.StringVar(&f.agent, "agent", "", "name of the agent, written as the actor of each call (default: this machine's or pod's host name)")
 	fs.Var(&f.identity, "identity-header", "request header that names who a call is for, as the app reports it (repeatable; also $PANSOPHICAL_IDENTITY_HEADERS)")
 	f.register(fs)
 	if err := fs.Parse(args); err != nil {
@@ -142,7 +142,7 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		errorf(stderr, "proxy: %v", err)
 		return exitUsage
 	}
-	actor := adr.Actor{Type: "agent", ID: truncateID(f.agent)}
+	actor := adr.Actor{Type: "agent", ID: truncateID(agentName(f.agent))}
 	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders})
 	ph, err := proxy.New(proxy.Options{Single: &proxy.Route{Provider: f.provider, Upstream: upstream}, Sink: rec.Submit})
 	if err != nil {
@@ -243,6 +243,18 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		errorf(stderr, "warning: %d model call(s) or span(s) could not be recorded (marked as a gap in the recording)", stats.Dropped)
 	}
 	return code
+}
+
+// agentName is --agent, else the host name (in Kubernetes the pod name), so
+// recordings from different sidecars can be told apart (decision 0006).
+func agentName(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if h, err := os.Hostname(); err == nil && h != "" {
+		return h
+	}
+	return "proxy"
 }
 
 // envValue is what the agent's variable should hold for a proxy at base.
