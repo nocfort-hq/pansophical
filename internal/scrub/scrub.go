@@ -6,6 +6,7 @@
 package scrub
 
 import (
+	"bytes"
 	"net/http"
 	"regexp"
 	"strings"
@@ -53,25 +54,46 @@ func Headers(h http.Header) map[string]string {
 type pattern struct {
 	kind string
 	re   *regexp.Regexp
+	// hints: the regexp runs only if the text contains one of these
+	// literals. Regexps are slow on large bodies; most text has no hint.
+	hints []string
+}
+
+func (p pattern) mayMatch(s string) bool {
+	for _, h := range p.hints {
+		if strings.Contains(s, h) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p pattern) mayMatchBytes(b []byte) bool {
+	for _, h := range p.hints {
+		if bytes.Contains(b, []byte(h)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Order matters: specific patterns before general ones.
 var patterns = []pattern{
-	{"private_key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)`)},
-	{"anthropic_key", regexp.MustCompile(`sk-ant-[A-Za-z0-9_\-]{10,}`)},
-	{"openai_key", regexp.MustCompile(`sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{20,}`)},
-	{"aws_access_key", regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
-	{"github_token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b`)},
-	{"slack_token", regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}\b`)},
-	{"google_api_key", regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}\b`)},
-	{"bearer_token", regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=\-]{16,}`)},
-	{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b`)},
+	{"private_key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)`), []string{"PRIVATE KEY-----"}},
+	{"anthropic_key", regexp.MustCompile(`sk-ant-[A-Za-z0-9_\-]{10,}`), []string{"sk-ant-"}},
+	{"openai_key", regexp.MustCompile(`sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{20,}`), []string{"sk-"}},
+	{"aws_access_key", regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), []string{"AKIA", "ASIA"}},
+	{"github_token", regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b`), []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}},
+	{"slack_token", regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}\b`), []string{"xox"}},
+	{"google_api_key", regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}\b`), []string{"AIza"}},
+	{"bearer_token", regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=\-]{16,}`), []string{"earer", "EARER"}},
+	{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b`), []string{"eyJ"}},
 }
 
 // String replaces known secret patterns with [REDACTED:<kind>].
 func String(s string) string {
 	for _, p := range patterns {
-		if p.re.MatchString(s) {
+		if p.mayMatch(s) && p.re.MatchString(s) {
 			s = p.re.ReplaceAllString(s, "[REDACTED:"+p.kind+"]")
 		}
 	}
@@ -81,7 +103,7 @@ func String(s string) string {
 // Bytes is String for byte slices. It returns b itself when nothing matched.
 func Bytes(b []byte) []byte {
 	for _, p := range patterns {
-		if p.re.Match(b) {
+		if p.mayMatchBytes(b) && p.re.Match(b) {
 			b = p.re.ReplaceAll(b, []byte("[REDACTED:"+p.kind+"]"))
 		}
 	}

@@ -11,12 +11,22 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
+
+	"github.com/nocfort-hq/pansophical/internal/proxy"
 	"github.com/nocfort-hq/pansophical/internal/session"
 )
 
@@ -60,11 +70,16 @@ func fakeAgent() int {
 		return nil
 	}
 	calls := []error{
+		exportSpans(),
 		post(os.Getenv("OPENAI_BASE_URL")+"/chat/completions", fakeOpenAIKey,
 			`{"model":"gpt-test","messages":[{"role":"user","content":"my key is `+fakeInBody+`"}]}`, nil),
 		post(os.Getenv("ANTHROPIC_BASE_URL")+"/v1/messages", "",
 			`{"model":"claude-test","stream":true,"messages":[{"role":"user","content":"hi"}]}`, map[string]string{"x-api-key": fakeAnthropicKey}),
 		post("http://"+os.Getenv("OLLAMA_HOST")+"/api/chat", "", `{"model":"llama-test","stream":false,"messages":[]}`, nil),
+	}
+	if os.Getenv("OTEL_EXPORTER_OTLP_INSECURE") != "true" || os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != "" {
+		fmt.Fprintln(os.Stderr, "fake agent: OTLP variables not set as expected")
+		return 9
 	}
 	for _, err := range calls {
 		if err != nil {
@@ -73,6 +88,59 @@ func fakeAgent() int {
 		}
 	}
 	return 7
+}
+
+func otlpSpan(name string, kv ...string) *tracepb.Span {
+	sp := &tracepb.Span{TraceId: bytes.Repeat([]byte{1}, 16), SpanId: bytes.Repeat([]byte{2}, 8), Name: name}
+	for i := 0; i+1 < len(kv); i += 2 {
+		sp.Attributes = append(sp.Attributes, &commonpb.KeyValue{Key: kv[i], Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: kv[i+1]}}})
+	}
+	return sp
+}
+
+func otlpTraces(spans ...*tracepb.Span) *tracepb.TracesData {
+	return &tracepb.TracesData{ResourceSpans: []*tracepb.ResourceSpans{{ScopeSpans: []*tracepb.ScopeSpans{{Spans: spans}}}}}
+}
+
+// exportSpans sends spans the way OTLP exporters do: HTTP protobuf, HTTP
+// JSON and gRPC, all to OTEL_EXPORTER_OTLP_ENDPOINT.
+func exportSpans() error {
+	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+	model := otlpSpan("chat gpt-test", "gen_ai.operation.name", "chat", "gen_ai.request.model", "gpt-test",
+		"http.request.header.authorization", "Bearer "+fakeOpenAIKey, "gen_ai.prompt.0.content", "key "+fakeInBody)
+	pb, err := proto.Marshal(otlpTraces(model, otlpSpan("GET /health", "http.request.method", "GET")))
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	js, err := protojson.Marshal(otlpTraces(otlpSpan("planner", "gen_ai.operation.name", "invoke_agent", "gen_ai.agent.name", "planner")))
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	for ctype, body := range map[string][]byte{"application/x-protobuf": pb, "application/json": js} {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, endpoint+"/v1/traces", bytes.NewReader(body)) //nolint:gosec // URL set by record
+		if err != nil {
+			return fmt.Errorf("request: %w", err)
+		}
+		req.Header.Set("Content-Type", ctype)
+		resp, err := http.DefaultClient.Do(req) //nolint:gosec // URL set by record
+		if err != nil {
+			return fmt.Errorf("export: %w", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("export: status %d", resp.StatusCode)
+		}
+	}
+	conn, err := grpc.NewClient(strings.TrimPrefix(endpoint, "http://"), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return fmt.Errorf("grpc: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	tool := otlpTraces(otlpSpan("execute_tool lookup", "gen_ai.operation.name", "execute_tool", "gen_ai.tool.name", "lookup"))
+	if err := conn.Invoke(context.Background(), "/opentelemetry.proto.collector.trace.v1.TraceService/Export", tool, &emptypb.Empty{}); err != nil {
+		return fmt.Errorf("grpc export: %w", err)
+	}
+	return nil
 }
 
 func mockUpstream(t *testing.T) *httptest.Server {
@@ -113,6 +181,7 @@ func TestRecordEndToEnd(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", up.URL)
 	t.Setenv("OLLAMA_HOST", strings.TrimPrefix(up.URL, "http://"))
 	t.Setenv("PANSOPHICAL_TEST_AGENT", "1")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://collector.invalid:4318/v1/traces")
 
 	var stderr bytes.Buffer
 	code := run([]string{"record", "--out", out, "--rotate-size", "1KB", "--", os.Args[0], "--api-key", fakeOpenAIKey}, io.Discard, &stderr)
@@ -120,7 +189,10 @@ func TestRecordEndToEnd(t *testing.T) {
 	if code != 7 {
 		t.Fatalf("exit code = %d, want 7 (the child's); stderr:\n%s", code, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "recorded 3 model call(s) and 1 tool call(s)") {
+	if !strings.Contains(stderr.String(), "instead of http://collector.invalid:4318/v1/traces") {
+		t.Errorf("no notice about the replaced OTLP endpoint: %s", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "recorded 3 model call(s), 1 tool call(s) and 3 OpenTelemetry span(s)") {
 		t.Errorf("summary missing: %s", stderr.String())
 	}
 
@@ -261,4 +333,29 @@ func TestParseHelpers(t *testing.T) {
 	if _, err := httpURL("X", "ftp://x", ""); err == nil {
 		t.Error("ftp accepted")
 	}
+}
+
+func TestChildEnvNoOTelLeavesSettingsAlone(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://mine:4317")
+	p, err := startProxies(upstreams{openAI: mustURL(t, "http://a"), anthropic: mustURL(t, "http://b"), ollama: mustURL(t, "http://c:1")}, func(*proxy.Exchange) {}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.shutdown()
+	env := strings.Join(childEnv(p), "\n")
+	if !strings.Contains(env, "OTEL_EXPORTER_OTLP_ENDPOINT=http://mine:4317") || strings.Contains(env, "OTEL_EXPORTER_OTLP_INSECURE") {
+		t.Errorf("--no-otel changed OTLP settings:\n%s", env)
+	}
+	if !strings.Contains(env, "OPENAI_BASE_URL=http://127.0.0.1:") {
+		t.Error("base URL not set")
+	}
+}
+
+func mustURL(t *testing.T, s string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

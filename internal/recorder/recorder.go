@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nocfort-hq/pansophical/internal/otel"
 	"github.com/nocfort-hq/pansophical/internal/providers"
 	"github.com/nocfort-hq/pansophical/internal/proxy"
 	"github.com/nocfort-hq/pansophical/internal/scrub"
@@ -61,16 +62,24 @@ type Options struct {
 
 // Stats counts what the recorder did.
 type Stats struct {
-	ModelCalls int64
-	ToolCalls  int64
-	Dropped    int64
+	ModelCalls   int64
+	ToolCalls    int64
+	Spans        int64 // GenAI spans recorded
+	SpansSkipped int64 // spans that are not GenAI work, counted only
+	Dropped      int64 // model calls and spans lost (written as gaps)
+}
+
+// job is one queued item: a proxied exchange or a span batch.
+type job struct {
+	ex    *proxy.Exchange
+	spans *otel.Batch
 }
 
 // Recorder writes exchanges to a Store.
 type Recorder struct {
 	store Store
 	opts  Options
-	queue chan *proxy.Exchange
+	queue chan job
 	done  chan struct{}
 	once  sync.Once
 
@@ -80,13 +89,15 @@ type Recorder struct {
 	dropStart    time.Time
 
 	// owned by the run goroutine
-	seenResults map[string]bool
-	toolNames   map[string]string
-	failed      int64
-	failStart   time.Time
-	failReason  string
-	modelCalls  atomic.Int64
-	toolCalls   atomic.Int64
+	seenResults  map[string]bool
+	toolNames    map[string]string
+	failed       int64
+	failStart    time.Time
+	failReason   string
+	modelCalls   atomic.Int64
+	toolCalls    atomic.Int64
+	spans        atomic.Int64
+	spansSkipped atomic.Int64
 }
 
 // New starts a Recorder.
@@ -101,7 +112,7 @@ func New(store Store, opts Options) *Recorder {
 	r := &Recorder{
 		store:       store,
 		opts:        opts,
-		queue:       make(chan *proxy.Exchange, opts.QueueSize),
+		queue:       make(chan job, opts.QueueSize),
 		done:        make(chan struct{}),
 		seenResults: map[string]bool{},
 		toolNames:   map[string]string{},
@@ -112,15 +123,27 @@ func New(store Store, opts Options) *Recorder {
 
 // Submit queues an exchange without blocking. It is a proxy.Sink.
 func (r *Recorder) Submit(ex *proxy.Exchange) {
+	r.enqueue(job{ex: ex}, ex.Start, 1)
+}
+
+// SubmitSpans queues a span batch without blocking. It is an otel.Sink and
+// returns false when the batch was dropped.
+func (r *Recorder) SubmitSpans(b *otel.Batch) bool {
+	return r.enqueue(job{spans: b}, b.Received, int64(b.Spans))
+}
+
+func (r *Recorder) enqueue(j job, at time.Time, n int64) bool {
 	select {
-	case r.queue <- ex:
+	case r.queue <- j:
+		return true
 	default:
 		r.dropMu.Lock()
 		if r.dropped.Load() == 0 {
-			r.dropStart = ex.Start
+			r.dropStart = at
 		}
-		r.dropped.Add(1)
+		r.dropped.Add(n)
 		r.dropMu.Unlock()
+		return false
 	}
 }
 
@@ -129,14 +152,21 @@ func (r *Recorder) Submit(ex *proxy.Exchange) {
 func (r *Recorder) Close() Stats {
 	r.once.Do(func() { close(r.queue) })
 	<-r.done
-	return Stats{ModelCalls: r.modelCalls.Load(), ToolCalls: r.toolCalls.Load(), Dropped: r.totalDropped.Load()}
+	return Stats{
+		ModelCalls: r.modelCalls.Load(), ToolCalls: r.toolCalls.Load(),
+		Spans: r.spans.Load(), SpansSkipped: r.spansSkipped.Load(), Dropped: r.totalDropped.Load(),
+	}
 }
 
 func (r *Recorder) run() {
 	defer close(r.done)
-	for ex := range r.queue {
+	for j := range r.queue {
 		r.writeDropGap()
-		r.handleSafely(ex)
+		if j.ex != nil {
+			r.handleSafely(j.ex.Start, 1, func() error { return r.handle(j.ex) })
+		} else {
+			r.handleSafely(j.spans.Received, int64(j.spans.Spans), func() error { return r.handleSpans(j.spans) })
+		}
 	}
 	r.writeDropGap()
 	r.writeFailGap()
@@ -151,24 +181,55 @@ func (r *Recorder) writeDropGap() {
 		return
 	}
 	r.totalDropped.Add(n)
-	if err := r.store.Gap(start, r.opts.Clock(), n, "recorder queue full: model calls dropped"); err != nil {
+	if err := r.store.Gap(start, r.opts.Clock(), n, "recorder queue full: model calls or spans dropped"); err != nil {
 		r.noteFailure(start, n, err)
 	}
 }
 
-// handleSafely records one exchange; a panic in a parser becomes a gap.
-func (r *Recorder) handleSafely(ex *proxy.Exchange) {
+// handleSafely records one job; a panic in a parser becomes a gap.
+func (r *Recorder) handleSafely(start time.Time, n int64, handle func() error) {
 	defer func() {
 		if p := recover(); p != nil {
-			r.noteFailure(ex.Start, 1, fmt.Errorf("recorder error: %v", p))
+			r.noteFailure(start, n, fmt.Errorf("recorder error: %v", p))
 			r.writeFailGap()
 		}
 	}()
-	if err := r.handle(ex); err != nil {
-		r.noteFailure(ex.Start, 1, err)
+	if err := handle(); err != nil {
+		r.noteFailure(start, n, err)
 		return
 	}
 	r.writeFailGap()
+}
+
+// handleSpans writes the GenAI spans of a batch (decision 0004).
+func (r *Recorder) handleSpans(b *otel.Batch) error {
+	recs, skipped := otel.Map(b)
+	r.spansSkipped.Add(int64(skipped))
+	for _, sr := range recs {
+		var blobs []adr.Blob
+		if len(sr.Raw) > 0 {
+			blob, err := r.store.PutBlob("other", "application/json", sr.Raw)
+			if err != nil {
+				return err //nolint:wrapcheck // session errors are already prefixed
+			}
+			blobs = append(blobs, blob)
+		}
+		_, err := r.store.Append(adr.Event{
+			Type:        sr.Type,
+			Actor:       r.actor(),
+			Action:      sr.Action,
+			Decision:    &adr.Decision{Outcome: "observed"},
+			Context:     sr.Context,
+			Blobs:       blobs,
+			Correlation: sr.Correlation,
+			Body:        sr.Body,
+		})
+		if err != nil {
+			return err //nolint:wrapcheck // session errors are already prefixed
+		}
+		r.spans.Add(1)
+	}
+	return nil
 }
 
 func (r *Recorder) noteFailure(start time.Time, n int64, err error) {

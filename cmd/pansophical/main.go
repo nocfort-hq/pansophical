@@ -29,8 +29,9 @@ const (
 )
 
 const usage = `usage:
-  pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR] -- CMD [ARGS]
-                                     run CMD with its model calls recorded; exits with CMD's exit code
+  pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR] [--no-otel] -- CMD [ARGS]
+                                     run CMD with its model calls and OpenTelemetry traces recorded;
+                                     exits with CMD's exit code
   pansophical verify [--key FILE] [--out DIR] [--json] SESSION
                                      check a recording's signatures, chain and stored bodies
   pansophical sessions [--out DIR]   list recordings, newest first

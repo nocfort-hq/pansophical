@@ -9,6 +9,7 @@ These are called decision notes, not ADRs, because in this project "ADR" means t
 | [0001](0001-language-and-repository-layout.md) | Go, one repository, and where decisions live | Accepted |
 | [0002](0002-nocfort-adr-record-format.md) | NOCFort ADR v0.1: record format, hash chain, signatures and verifier | Accepted |
 | [0003](0003-model-proxy-and-record.md) | Model proxy, `pansophical record`, sessions on disk | Accepted |
+| [0004](0004-opentelemetry-receiver.md) | OpenTelemetry receiver (OTLP over HTTP and gRPC) in `pansophical record` | Proposed |
 
 ## Template
 
