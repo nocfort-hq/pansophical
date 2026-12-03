@@ -4,11 +4,13 @@
 // Command pansophical records what an AI agent really did.
 //
 //	pansophical record [flags] -- CMD [ARGS]   run CMD and record its model calls
+//	pansophical mcp -- SERVER [ARGS]           record a stdio MCP server's messages
+//	pansophical mcp --http URL                 record an HTTP MCP server's messages
 //	pansophical verify [--key FILE] SESSION    check a recording has not been changed
 //	pansophical sessions [--out DIR]           list recordings
 //	pansophical sessions prune --older-than DUR
 //
-// The mcp, report, doctor, proxy and env commands arrive in later pull
+// The report, doctor, proxy and env commands arrive in later pull
 // requests, each with its own design note in docs/decisions.
 package main
 
@@ -32,6 +34,11 @@ const usage = `usage:
   pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR] [--no-otel] -- CMD [ARGS]
                                      run CMD with its model calls and OpenTelemetry traces recorded;
                                      exits with CMD's exit code
+  pansophical mcp [--out DIR] [--key FILE] -- SERVER [ARGS]
+                                     run a stdio MCP server and record its messages;
+                                     use it in your MCP client in place of SERVER
+  pansophical mcp --http URL [--listen ADDR] [--out DIR] [--key FILE]
+                                     proxy an HTTP MCP server; prints the local URL to use
   pansophical verify [--key FILE] [--out DIR] [--json] SESSION
                                      check a recording's signatures, chain and stored bodies
   pansophical sessions [--out DIR]   list recordings, newest first
@@ -53,6 +60,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "record":
 		return record(args[1:], stderr)
+	case "mcp":
+		return mcpCommand(args[1:], stdout, stderr)
 	case "verify":
 		return verify(args[1:], stdout, stderr)
 	case "sessions":
