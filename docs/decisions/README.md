@@ -16,7 +16,7 @@ These are called decision notes, not ADRs, because in this project "ADR" means t
 | [0008](0008-post-quantum-signatures-and-encryption-at-rest.md) | Post-quantum signatures (hybrid Ed25519 + ML-DSA) and encryption at rest | Accepted |
 | [0009](0009-html-report.md) | The HTML report: `pansophical report` and a reusable renderer | Accepted |
 | [0010](0010-hardening-crash-sealing-and-chaos-tests.md) | Hardening: sealing crashed recordings, `--require-record`, chaos tests and the overhead budget | Proposed |
-| [0011](0011-doctor.md) | `pansophical doctor`: can this app be recorded, and what one change makes it so | Proposed |
+| [0011](0011-doctor.md) | `pansophical doctor`: can this app be recorded, and what one change makes it so | Accepted |
 
 ## Template
 

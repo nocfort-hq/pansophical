@@ -1,6 +1,6 @@
 # 0011. `pansophical doctor`: can this app be recorded, and what one change makes it so
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-04
 
 ## Context

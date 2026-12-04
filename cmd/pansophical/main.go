@@ -37,6 +37,9 @@ const usage = `usage:
                      [--encrypt-to FILE | --no-encrypt] [--no-report] [--no-otel] [--identity-header NAME]... -- CMD [ARGS]
                                      run CMD with its model calls and OpenTelemetry traces recorded;
                                      exits with CMD's exit code
+  pansophical doctor [--out DIR] [--timeout DUR] [--keep-running] [--json] -- CMD [ARGS]
+                                     run CMD as record would, record nothing, and say whether its
+                                     model calls can be recorded and what one change makes it so
   pansophical proxy --upstream URL [--provider P] [--listen ADDR] [--otlp ADDR] [--agent NAME]
                     [--identity-header NAME]... [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR]
                     [--encrypt-to FILE | --no-encrypt] [--no-report]
@@ -96,6 +99,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return sessions(args[1:], stdout, stderr)
 	case "seal":
 		return sealCommand(args[1:], stdout, stderr)
+	case "doctor":
+		return doctorCommand(args[1:], stdout, stderr)
 	case "decrypt":
 		return decryptCommand(args[1:], stdout, stderr)
 	case "keygen":

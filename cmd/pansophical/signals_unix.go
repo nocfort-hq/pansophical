@@ -51,3 +51,9 @@ func exitStatus(ps *os.ProcessState, waitErr error) (int, string) {
 	}
 	return ps.ExitCode(), ""
 }
+
+// interrupt asks a process to stop, as Ctrl-C would (doctor, decision
+// note 0011).
+func interrupt(p *os.Process) error {
+	return p.Signal(os.Interrupt) //nolint:wrapcheck // the caller kills on failure
+}

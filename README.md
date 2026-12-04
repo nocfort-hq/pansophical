@@ -33,7 +33,7 @@ Recordings are signed with two signatures (Ed25519 and the post-quantum ML-DSA-8
 | `pansophical mcp -- <mcp server command>` | Records every tool list and tool call to one MCP server (stdio or HTTP) |
 | `pansophical report <session>` | Builds a self-contained HTML report; `--redact` makes a shareable copy |
 | `pansophical verify <session>` | Checks the hash chain and signatures, so anyone can confirm nothing was edited |
-| `pansophical doctor -- <command>` | Tells you whether your app can be recorded as is, and what one setting to change if not |
+| `pansophical doctor -- <command>` | Tells you whether your app can be recorded as is, and what one setting to change if not ([Will my app record?](docs/doctor.md)) |
 | `pansophical proxy` / `pansophical env` | Runs the model proxy on its own for sidecars and long-running services |
 | `pansophical sessions` | Lists and prunes local recordings |
 | `pansophical seal <session>` | Closes a recording whose writer was killed or crashed; `record`, `proxy` and `mcp` do this on their own when they next start |
