@@ -126,6 +126,13 @@ func (s *sessionFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&s.requireRecord, "require-record", false, requireRecordHelp)
 }
 
+// testHooks let the chaos tests stand in for a full or slow disk and a
+// small recorder queue (decision note 0010). Nothing else sets them.
+var testHooks struct {
+	wrapPart  func(io.Writer) io.Writer
+	queueSize int
+}
+
 // openRecording checks the options, prunes old recordings if asked,
 // creates the session and starts sealing, in the background, sessions that
 // an earlier crashed run left in the same folder. Errors are ready to print
@@ -175,6 +182,7 @@ func openRecording(s sessionFlags, stderr io.Writer) (*recording, error) {
 		Producer:    adr.Producer{Name: "pansophical", Version: version},
 		RotateEvery: rotateEvery,
 		RotateBytes: rotateBytes,
+		WrapPart:    testHooks.wrapPart,
 	})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // prefixed
@@ -226,7 +234,7 @@ func record(args []string, stderr io.Writer) int {
 		return exitUsage
 	}
 	actor := adr.Actor{Type: "agent", ID: truncateID(filepath.Base(f.cmd[0]))}
-	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders})
+	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders, QueueSize: testHooks.queueSize})
 
 	var spanSink otel.Sink
 	if !f.noOTel {

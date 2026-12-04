@@ -205,6 +205,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
 		ex.Path += "?" + r.URL.RawQuery
 	}
+	// Without full duplex, Go's HTTP/1 server closes the request body when
+	// the response starts before the body was read to its end. The
+	// transport reads past the last byte to check for EOF while sending the
+	// request upstream, so that race cut off about one streamed reply in a
+	// thousand under load. HTTP/2 is always full duplex.
+	_ = http.NewResponseController(w).EnableFullDuplex()
 	st := &state{ex: ex}
 	reqCap := &capture{limit: h.opts.CaptureBytes}
 	out := r.Clone(context.WithValue(r.Context(), ctxKey{}, st))

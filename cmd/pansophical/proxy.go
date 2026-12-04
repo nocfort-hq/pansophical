@@ -143,7 +143,7 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return exitUsage
 	}
 	actor := adr.Actor{Type: "agent", ID: truncateID(agentName(f.agent))}
-	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders})
+	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders, QueueSize: testHooks.queueSize})
 	popts := proxy.Options{Single: &proxy.Route{Provider: f.provider, Upstream: upstream}, Sink: rec.Submit}
 	if f.requireRecord {
 		popts.Gate = func() bool { return !rec.Health().Degraded }

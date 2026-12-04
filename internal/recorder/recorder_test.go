@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -245,7 +246,7 @@ func TestFailuresBecomeGaps(t *testing.T) {
 	recs := readRecords(t, s, signer)
 	gaps := ofType(recs, adr.TypeGap)
 	// Both failures happened before writing worked again: one gap covers them.
-	if len(gaps) != 1 || stats.ModelCalls != 1 {
+	if len(gaps) != 1 || stats.ModelCalls != 1 || stats.Dropped != 2 {
 		t.Fatalf("gaps = %d, stats = %+v", len(gaps), stats)
 	}
 	var g adr.GapBody
@@ -397,5 +398,66 @@ func TestRefusedCall(t *testing.T) {
 	_ = json.Unmarshal(got[0].Body, &b)
 	if b["path"] != "/chat/completions" || b["host"] != "api.openai.com" || b["method"] != "POST" {
 		t.Errorf("body = %v", b)
+	}
+}
+
+// fullStore fails every write while full is set, like a full disk.
+type fullStore struct {
+	*session.Session
+	full atomic.Bool
+}
+
+var errFull = errors.New("no space left on device")
+
+func (f *fullStore) Append(e adr.Event) (adr.Record, error) {
+	if f.full.Load() {
+		return adr.Record{}, errFull
+	}
+	return f.Session.Append(e) //nolint:wrapcheck // test
+}
+
+func (f *fullStore) Gap(start, end time.Time, n int64, reason string) error {
+	if f.full.Load() {
+		return errFull
+	}
+	return f.Session.Gap(start, end, n, reason) //nolint:wrapcheck // test
+}
+
+func (f *fullStore) PutBlob(role, mt string, data []byte) (adr.Blob, error) {
+	if f.full.Load() {
+		return adr.Blob{}, errFull
+	}
+	return f.Session.PutBlob(role, mt, data) //nolint:wrapcheck // test
+}
+
+// Once the disk has room again, health recovers without another call:
+// with --require-record no call would come to clear it.
+func TestHealthRecoversWithoutNewCalls(t *testing.T) {
+	s, signer := newSession(t)
+	store := &fullStore{Session: s}
+	store.full.Store(true)
+	r := New(store, Options{RetryEvery: 10 * time.Millisecond})
+	r.Submit(chatExchange(`{}`, `{}`))
+	deadline := time.Now().Add(5 * time.Second)
+	for !r.Health().Degraded {
+		if time.Now().After(deadline) {
+			t.Fatal("never degraded")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	store.full.Store(false)
+	for r.Health().Degraded {
+		if time.Now().After(deadline) {
+			t.Fatal("did not recover without a new call")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if stats := r.Close(); stats.Dropped != 1 {
+		t.Errorf("stats = %+v", stats)
+	}
+	_ = s.Close("completed")
+	gaps := ofType(readRecords(t, s, signer), adr.TypeGap)
+	if len(gaps) != 1 {
+		t.Fatalf("gaps = %d", len(gaps))
 	}
 }
