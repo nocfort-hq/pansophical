@@ -8,7 +8,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 ## 1. Files and lines
 
-- A file is UTF-8 text with one record per line (JSON Lines). Lines end with `\n` (the last line MAY omit it); a `\r` before the `\n` is not allowed. Empty lines are not allowed.
+- A file is UTF-8 text with one record per line (JSON Lines). Lines end with `\n` (the last line MAY omit it, see section 6 item 8 for a last line that is not a whole record); a `\r` before the `\n` is not allowed. Empty lines are not allowed.
 - Each record is one JSON object (RFC 8259) that also follows these rules:
   - No duplicate member names at any depth.
   - Valid UTF-8 only; escaped lone surrogates (for example `"\ud800"`) are invalid.
@@ -110,6 +110,7 @@ And for the chain:
 
 6. The first record is `adr.chain.start` (`seq` 0) with the zero `prev_hash`, or `adr.chain.part`, in which case the verifier MUST warn that earlier parts were not checked. When several files are given they are read in order as one stream.
 7. If `adr.chain.end` is present it is the last record and its `records` equals its `seq + 1`. If it is absent the verifier MUST warn that the chain is unsealed.
+8. If a file ends with bytes after its last `\n` that are not a complete JSON value, they are a **torn write** (a writer stopped partway, for example in a crash or on a full disk). They are not a record and are not checked as one; the verifier MUST warn `torn_line` with their size. Records that follow in the next file still have to link to the last complete record, so a torn write can hide at most the one unfinished record, which a writer then reports (Pansophical writes a `pansophical.recovered` record when it seals such a chain). A line that ends with `\n` and is not a valid record is always a problem.
 
 **Trusted keys** are the keys the person running the verifier supplies. If none are supplied, a verifier MAY use the keys declared in `adr.chain.start` / `adr.chain.part`, but MUST warn that this proves the file is internally consistent, not who signed it.
 

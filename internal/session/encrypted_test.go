@@ -147,7 +147,7 @@ func TestEncryptedDamage(t *testing.T) {
 			t.Fatal(err)
 		}
 		rep, _, err := openRec(t, s.Dir(), k).Verify(trustedOpts(signer))
-		if err != nil || !slices.Contains(codesOf(rep.Problems), CodeTornFrame) || rep.Sealed {
+		if err != nil || !slices.Contains(codesOf(rep.Warnings), CodeTornFrame) || !rep.Intact() || rep.Sealed {
 			t.Fatalf("%v %+v", err, rep)
 		}
 	})

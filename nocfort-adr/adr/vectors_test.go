@@ -185,6 +185,57 @@ func writeTwoParts(t *testing.T, key ed25519.PrivateKey) ([]byte, []byte) {
 	return p1.Bytes(), p2.Bytes()
 }
 
+// writeTorn returns a part that ends in half a record, the part that seals
+// it after a crash, and the broken file a writer makes when it appends the
+// next record straight after the torn bytes.
+func writeTorn(t *testing.T, key ed25519.PrivateKey) (part1, part2, appended []byte) {
+	t.Helper()
+	s, err := NewEd25519Signer(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := vectorOptions()
+	var p1 bytes.Buffer
+	w1, err := NewWriter(&p1, s, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := vectorEvents()
+	mustAppend(t, w1, ev[0])
+	state := w1.State()
+	var next bytes.Buffer
+	wn, err := ContinueWriter(&next, s, state, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustAppend(t, wn, ev[1])
+	nextLines := lines(next.Bytes()) // 0 chain.part, 1 the record
+	torn := nextLines[1][:len(nextLines[1])/2]
+	part1 = append(bytes.Clone(p1.Bytes()), torn...)
+
+	// The torn record never counted: the chain continues from state.
+	var p2 bytes.Buffer
+	w2, err := ContinueWriter(&p2, s, state, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustAppend(t, w2, Event{Type: "example.recovered", Body: map[string]any{"last_seq": state.NextSeq - 1, "torn_bytes": len(torn)}})
+	if _, err := w2.Seal(EndEndedUnexpectedly); err != nil {
+		t.Fatal(err)
+	}
+	part2 = p2.Bytes()
+
+	// What a writer without the fix produces: the next record on the torn line.
+	var p3 bytes.Buffer
+	w3, err := ContinueWriter(&p3, s, state, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustAppend(t, w3, ev[2])
+	appended = append(append(bytes.Clone(part1), lines(p3.Bytes())[1]...), '\n')
+	return part1, part2, appended
+}
+
 func mustAppend(t *testing.T, w *Writer, e Event) {
 	t.Helper()
 	if _, err := w.Append(e); err != nil {
@@ -289,6 +340,7 @@ func buildVectors(t *testing.T) (map[string][]byte, manifest) {
 	cut := slices.Clone(l[:6])
 	cut[5] = cut[5][:len(cut[5])/2]
 	files["truncated-line.jsonl"] = []byte(strings.Join(cut, ""))
+	files["torn-part-1.jsonl"], files["torn-part-2.jsonl"], files["torn-then-appended.jsonl"] = writeTorn(t, testKey)
 	files["alg-swapped.jsonl"] = edit(1, func(s string) string { return replaceOnce(t, s, `"alg":"Ed25519"`, `"alg":"none"`) })
 	files["unknown-field.jsonl"] = edit(1, func(s string) string { return replaceOnce(t, s, `"body":`, `"note":"x","body":`) })
 	files["float-number.jsonl"] = edit(1, func(s string) string { return replaceOnce(t, s, `"tokens_in":120`, `"tokens_in":120.5`) })
@@ -375,7 +427,9 @@ func buildVectors(t *testing.T) (map[string][]byte, manifest) {
 			{Name: "inserted-record", Description: "a copy of an earlier record inserted", Files: []string{"inserted-record.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeSeqBreak}, Warnings: []string{WarnGap, WarnTimeBackwards}},
 			{Name: "reordered", Description: "two records swapped", Files: []string{"reordered.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeSeqBreak}, Warnings: []string{WarnGap, WarnTimeBackwards}},
 			{Name: "truncated-end", Description: "the end record cut off", Files: []string{"truncated-end.jsonl"}, TrustedKeys: tk, Expect: "warnings", Warnings: []string{WarnGap, WarnUnsealed}},
-			{Name: "truncated-line", Description: "the last line cut in half", Files: []string{"truncated-line.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeParseError}, Warnings: []string{WarnGap, WarnUnsealed}},
+			{Name: "truncated-line", Description: "the last line cut in half, with no newline: a torn write, not a record", Files: []string{"truncated-line.jsonl"}, TrustedKeys: tk, Expect: "warnings", Warnings: []string{WarnGap, WarnTornLine, WarnUnsealed}},
+			{Name: "torn-then-sealed", Description: "part 1 ends in a torn write; part 2 continues from the last whole record and seals the chain ended_unexpectedly", Files: []string{"torn-part-1.jsonl", "torn-part-2.jsonl"}, TrustedKeys: tk, Expect: "warnings", Warnings: []string{WarnTornLine}},
+			{Name: "torn-then-appended", Description: "a record written straight after torn bytes, on the same line", Files: []string{"torn-then-appended.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeParseError}, Warnings: []string{WarnUnsealed}},
 			{Name: "alg-swapped", Description: "alg changed to none", Files: []string{"alg-swapped.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeHashMismatch, CodeUnsupportedAlg}, Warnings: []string{WarnGap}},
 			{Name: "unknown-field", Description: "a top-level member the spec does not define", Files: []string{"unknown-field.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeInvalidRecord, CodeSeqBreak}, Warnings: []string{WarnGap}},
 			{Name: "float-number", Description: "a non-integer number", Files: []string{"float-number.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeParseError, CodeSeqBreak}, Warnings: []string{WarnGap}},

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -48,6 +49,9 @@ const (
 	WarnMissingStart  = "missing_earlier_parts"
 	WarnTimeBackwards = "time_backwards"
 	WarnGap           = "gap"
+	// WarnTornLine: a file ends with bytes that are not a whole record and
+	// have no "\n" (a write cut off by a crash or a full disk).
+	WarnTornLine = "torn_line"
 )
 
 const maxFindings = 100
@@ -229,6 +233,12 @@ func (v *verifier) feed(r io.Reader, name string) error {
 		atEOF := errors.Is(err, io.EOF)
 		if tooLong {
 			v.problem(Finding{Code: CodeLineTooLong, File: name, Line: lineNo, Message: fmt.Sprintf("line longer than %d bytes", v.opts.MaxLineBytes)})
+		} else if atEOF && len(line) > 0 && !jsontext.Value(line).IsValid() {
+			// The last line has no "\n" and is not a whole JSON value: a
+			// write that stopped partway. It is not a record, so it is not
+			// checked as one; whatever followed it in the chain still has to
+			// link to the last whole record.
+			v.warn(Finding{Code: WarnTornLine, File: name, Line: lineNo, Message: fmt.Sprintf("file ends with %d bytes of an unfinished record", len(line))})
 		} else if len(line) > 0 || !atEOF {
 			v.record(name, lineNo, line)
 		}
