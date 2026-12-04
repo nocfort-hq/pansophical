@@ -70,6 +70,15 @@ func startProxy(t *testing.T, args ...string) (base string, stop func() int, std
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// The URL goes to stdout just before the setup hint goes to stderr; wait
+	// for the hint too, or a test reading stderr at once can miss it.
+	for !strings.Contains(errOut.String(), "is at the URL above") {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("proxy printed no setup hint: %s", errOut.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	var once sync.Once
 	code := 0
 	return base, func() int {
