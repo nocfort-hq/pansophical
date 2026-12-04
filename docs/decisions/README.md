@@ -14,6 +14,7 @@ These are called decision notes, not ADRs, because in this project "ADR" means t
 | [0006](0006-sidecar-proxy-env-and-identity.md) | Sidecar proxy (`pansophical proxy`), `pansophical env`, and identity reported by the app | Proposed |
 | [0007](0007-record-supervisor-and-failover.md) | `record` as a supervisor: the forwarder in its own process, restarted on failure | Proposed |
 | [0008](0008-post-quantum-signatures-and-encryption-at-rest.md) | Post-quantum signatures (hybrid Ed25519 + ML-DSA) and encryption at rest | Accepted |
+| [0009](0009-html-report.md) | The HTML report: `pansophical report` and a reusable renderer | Proposed |
 
 ## Template
 
