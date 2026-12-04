@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- CI: fuzz tests run for 45 seconds per target on every pull request and 15 minutes each night, uploading any failing input; a licence check fails the build if a compiled-in dependency is not under Apache-2.0, BSD, MIT or ISC.
+- Decision note 0008: post-quantum signatures (hybrid Ed25519 + ML-DSA-87) and encryption at rest (HPKE with ML-KEM-1024 + P-384), accepted for v0.1.
 - `record` now runs the model proxy in its own process and restarts it on the same port if it dies, so a crash or `kill -9` of the proxy no longer cuts the agent off (on Linux and macOS, calls made during the restart wait instead of failing). Calls in progress when it died are recorded as a gap. The recorder's queue is also capped at 512 MiB of bodies. Decision note 0007.
 - `pansophical proxy --upstream URL`: the model proxy on its own, for sidecars and long-running services, with `/healthz`, an optional OpenTelemetry receiver (`--otlp`), rotation, and a clean seal on SIGTERM. `pansophical env URL` prints the variables that point an agent at running proxies (sh, dotenv or PowerShell). Model calls now record who the app says the call is for (`on_behalf_of`, never verified) from OpenAI `user` / `safety_identifier`, `metadata.user_id`, or headers named with `--identity-header` / `PANSOPHICAL_IDENTITY_HEADERS`. Decision note 0006.
 - `pansophical mcp -- SERVER` and `pansophical mcp --http URL`: record what an agent does through an MCP server (stdio or Streamable HTTP), with messages passed through unchanged. Records initialize, tool lists (with a flag when a tool's definition changes), tool calls matched to their results, and other requests in both directions. Decision note 0005.

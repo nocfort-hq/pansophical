@@ -1,6 +1,6 @@
 # 0008. Post-quantum signatures (hybrid Ed25519 + ML-DSA) and encryption at rest
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-04
 
 ## Context
