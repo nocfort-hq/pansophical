@@ -20,7 +20,7 @@ pansophical proxy --upstream https://api.openai.com/v1 --rotate 1h --keep 14d
 - Set `--rotate` for long-running services, so each recording part stays a manageable size, and `--keep` to delete old recordings.
 - Write recordings to a mounted volume (`--out` or `PANSOPHICAL_OUT`), or they vanish with the container. On Linux, `proxy` and `mcp --http` warn at start-up when `--out` is on the container's own disk (overlay) or in memory (tmpfs), and `--require-durable-out` makes them refuse to start instead. `doctor` shows the same check. To enforce it across a cluster, see [Kubernetes policy](#require-a-volume-for-recordings) below.
 - If copies are being dropped under heavy load (the warning at the end, or `dropped` in `/healthz`), give the queue more room with `--queue-size` (default 1,024 calls) and `--queue-memory` (default 512MiB). Copies are dropped only when the disk can't keep up, so a faster disk helps more than a bigger queue.
-- Recordings are encrypted. Give the sidecar only the recording public key (`--encrypt-to` or `PANSOPHICAL_ENCRYPT_TO`), so decryption happens only where you keep the private key. See [keys.md](keys.md).
+- Recordings are encrypted. Give the sidecar only the recording public key (`--encrypt-to` or `PANSOPHICAL_ENCRYPT_TO`), so decryption happens only where you keep the private key. See [Keys and encryption](keys.md).
 - `GET /healthz` answers 200 while the proxy runs. Its `recording` field says `degraded` if records are being lost, for example on a full disk; by default the proxy keeps forwarding either way.
 - `--require-record` (off by default) is for teams whose rules say "no recording, no agent". While recording is known to be broken, new calls get HTTP 503 with `Retry-After: 1` and a JSON error naming Pansophical, instead of going out unrecorded, and each refusal is recorded as `pansophical.refused` when the recording can take it. It cannot take back a call that was already forwarded if its copy is lost afterwards: that is still a gap. `record` and `mcp` take the same flag (MCP clients get a JSON-RPC error).
 - SIGTERM stops it: requests in flight get up to 25 seconds, then the recording is sealed.
@@ -42,7 +42,7 @@ spec:
         - name: OPENAI_BASE_URL
           value: http://127.0.0.1:7080
     - name: pansophical
-      image: example/pansophical:0.1   # an image with the pansophical binary
+      image: ghcr.io/nocfort-hq/pansophical:0.1.0   # published from v0.1.0
       args: ["proxy", "--upstream", "https://api.openai.com/v1", "--out", "/recordings", "--rotate", "1h",
              "--key", "/keys/signing.key", "--encrypt-to", "/keys/recording.pub"]
       volumeMounts:
@@ -59,7 +59,7 @@ spec:
       secret: { secretName: pansophical-keys }   # signing.key and recording.pub only
 ```
 
-The secret holds a signing private key made with `nocfort-adr keygen` and the public half of a recording key made with `pansophical keygen --recording`. The recording **private** key stays off the cluster, so the sidecar writes encrypted recordings it cannot read; decrypt them on your own machine with `--decrypt-key` ([keys.md](keys.md)). Without `--key` and `--encrypt-to`, Pansophical creates both keys inside the container on first start, and they are lost when the container is replaced, along with any way to read the recordings. Replicas can share both keys; each process still writes its own chain.
+The secret holds a signing private key made with `nocfort-adr keygen` and the public half of a recording key made with `pansophical keygen --recording`. The recording **private** key stays off the cluster, so the sidecar writes encrypted recordings it cannot read; decrypt them on your own machine with `--decrypt-key` (see [Keys and encryption](keys.md)). Without `--key` and `--encrypt-to`, Pansophical creates both keys inside the container on first start, and they are lost when the container is replaced, along with any way to read the recordings. Replicas can share both keys; each process still writes its own chain.
 
 ### Require a volume for recordings
 
@@ -102,7 +102,7 @@ With the `awsvpc` network mode, containers in a task share `127.0.0.1`.
 ```json
 {
   "name": "pansophical",
-  "image": "example/pansophical:0.1",
+  "image": "ghcr.io/nocfort-hq/pansophical:0.1.0",
   "command": ["proxy", "--upstream", "https://api.openai.com/v1", "--out", "/recordings", "--rotate", "1h",
               "--key", "/keys/signing.key", "--encrypt-to", "/keys/recording.pub"],
   "essential": false,
@@ -128,7 +128,7 @@ services:
       OPENAI_BASE_URL: http://pansophical:7080
     depends_on: [pansophical]
   pansophical:
-    image: example/pansophical:0.1
+    image: ghcr.io/nocfort-hq/pansophical:0.1.0
     command: ["proxy", "--upstream", "https://api.openai.com/v1", "--listen", "0.0.0.0:7080", "--out", "/recordings", "--rotate", "1h",
               "--key", "/keys/signing.key", "--encrypt-to", "/keys/recording.pub"]
     volumes: ["./recordings:/recordings", "./keys:/keys:ro"]

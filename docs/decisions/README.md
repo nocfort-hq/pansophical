@@ -18,6 +18,7 @@ These are called decision notes, not ADRs, because in this project "ADR" means t
 | [0010](0010-hardening-crash-sealing-and-chaos-tests.md) | Hardening: sealing crashed recordings, `--require-record`, chaos tests and the overhead budget | Proposed |
 | [0011](0011-doctor.md) | `pansophical doctor`: can this app be recorded, and what one change makes it so | Accepted |
 | [0012](0012-v0.2-interception-providers-collect-export.md) | v0.2: HTTPS interception, more providers, `collect`, export, and the gaps found in review | Accepted (gaps); rest moved to NOCFort Tyrant |
+| [0013](0013-open-source-release-installer-and-outside-trial.md) | Open-source release, one-line installer and the outside trial | Proposed |
 
 ## Template
 
