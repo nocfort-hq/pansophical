@@ -2,3 +2,8 @@ Pansophical
 Copyright 2026 The Pansophical Authors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes the Open Sans font (Latin subsets, from Fontsource 5.1.0),
+Copyright 2020 The Open Sans Project Authors (https://github.com/googlefonts/opensans),
+licensed under the SIL Open Font License, Version 1.1 (see third_party/open-sans/OFL.txt).
+The font is embedded in HTML reports written by `pansophical report`.

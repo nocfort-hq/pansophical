@@ -4,7 +4,7 @@
 
 Pansophical is a free, single-binary command-line tool that records every model call and tool call an AI agent makes, with no code change. It also reads the OpenTelemetry traces your agent framework already sends, and turns the run into a signed, tamper-evident record and an offline HTML report.
 
-> **Status: early development.** `record`, `verify` and `sessions` work for apps that call OpenAI, Anthropic, OpenAI-compatible APIs or Ollama, `record` also receives OpenTelemetry traces, `mcp` records MCP servers, and `proxy` runs the model proxy on its own as a sidecar. The HTML report comes next. Recordings use the [NOCFort ADR](nocfort-adr/README.md) format. Follow the [CHANGELOG](CHANGELOG.md) for progress.
+> **Status: early development.** `record`, `verify` and `sessions` work for apps that call OpenAI, Anthropic, OpenAI-compatible APIs or Ollama, `record` also receives OpenTelemetry traces, `mcp` records MCP servers, `proxy` runs the model proxy on its own as a sidecar, and `report` builds an offline HTML report (a summary is written automatically after each encrypted run, the full report after each plain run). Recordings use the [NOCFort ADR](nocfort-adr/README.md) format. Follow the [CHANGELOG](CHANGELOG.md) for progress.
 
 ## Try it
 

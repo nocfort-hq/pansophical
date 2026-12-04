@@ -57,6 +57,10 @@ The copy holds the recording unencrypted. Protect it, and delete it when the aud
 
 The session folder's name (start time and a random suffix), the number of parts and blobs, and their sizes. Blob file names are keyed hashes, so they do not reveal what a blob holds.
 
+When the machine that recorded holds `recording.key`, the session folder also gets `summary.html` (decision note 0009). It shows the outline of the run: which models and tools were used, when, how often, token counts, timings and whether calls failed. It holds no prompts, outputs, tool arguments or results, error messages, reported identities, and no content hashes. Turn it off with `--no-report`. A machine with only the public key writes no summary.
+
+The full report of an encrypted recording is made only on request, with the key: `pansophical report SESSION` writes `SESSION-report.html` to the current folder, never into the session folder. It holds the recording unencrypted, so protect it and delete it when you are done. `--redact` makes a copy that is safe to share.
+
 ## Signing keys
 
 `pansophical record` creates a hybrid signing key on first use. An older Ed25519-only `default.key` gets an ML-DSA-87 half added once, keeping its Ed25519 half; its key ID changes, and the new ID is printed. A key given with `--key` is used as it is, with a warning if it is Ed25519-only. Make keys for a team or a server with `nocfort-adr keygen` (hybrid by default).

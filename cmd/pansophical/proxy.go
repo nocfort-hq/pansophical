@@ -243,6 +243,9 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if stats.Dropped > 0 {
 		errorf(stderr, "warning: %d model call(s) or span(s) could not be recorded (marked as a gap in the recording)", stats.Dropped)
 	}
+	if err == nil {
+		autoReport(sess.Dir(), f.encrypt.noReport, stderr)
+	}
 	return code
 }
 

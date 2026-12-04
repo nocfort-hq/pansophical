@@ -1,0 +1,12 @@
+{
+  "name": "pansophical-report-browser-check",
+  "private": true,
+  "description": "Browser check for the Pansophical HTML report (decision note 0009). Not part of the binary.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "check": "node check.js"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

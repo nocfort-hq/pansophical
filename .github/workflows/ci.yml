@@ -59,6 +59,34 @@ jobs:
           CGO_ENABLED: "0"
         run: go build -trimpath -o "${RUNNER_TEMP}/pansophical" ./cmd/pansophical
 
+  # The HTML report in a real browser (decision note 0009): no requests, no
+  # console or CSP errors, filters work, works without JavaScript, and a
+  # 10,000-event report loads in under 2 seconds.
+  report-browser:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Write report fixtures
+        run: |
+          mkdir -p "${RUNNER_TEMP}/fixtures"
+          PANSOPHICAL_BROWSER_FIXTURES="${RUNNER_TEMP}/fixtures" go test -count=1 -run '^TestWriteBrowserFixtures$' ./report
+      - name: Install Playwright (pinned by package-lock.json)
+        working-directory: test/browser
+        run: |
+          npm ci --ignore-scripts
+          npx --no-install playwright install --with-deps chromium
+      - name: Browser check
+        working-directory: test/browser
+        run: node check.js "${RUNNER_TEMP}/fixtures"
+
   govulncheck:
     runs-on: ubuntu-latest
     permissions:

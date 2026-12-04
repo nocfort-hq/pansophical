@@ -7,11 +7,12 @@
 //	pansophical mcp -- SERVER [ARGS]           record a stdio MCP server's messages
 //	pansophical mcp --http URL                 record an HTTP MCP server's messages
 //	pansophical verify [--key FILE] SESSION    check a recording has not been changed
+//	pansophical report [--redact] SESSION      write the HTML report of a recording
 //	pansophical sessions [--out DIR]           list recordings
 //	pansophical sessions prune --older-than DUR
 //
-// The report, doctor, proxy and env commands arrive in later pull
-// requests, each with its own design note in docs/decisions.
+// The doctor command arrives in a later pull request, with its own
+// design note in docs/decisions.
 package main
 
 import (
@@ -32,23 +33,25 @@ const (
 
 const usage = `usage:
   pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR]
-                     [--encrypt-to FILE | --no-encrypt] [--no-otel] [--identity-header NAME]... -- CMD [ARGS]
+                     [--encrypt-to FILE | --no-encrypt] [--no-report] [--no-otel] [--identity-header NAME]... -- CMD [ARGS]
                                      run CMD with its model calls and OpenTelemetry traces recorded;
                                      exits with CMD's exit code
   pansophical proxy --upstream URL [--provider P] [--listen ADDR] [--otlp ADDR] [--agent NAME]
                     [--identity-header NAME]... [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR]
-                    [--encrypt-to FILE | --no-encrypt]
+                    [--encrypt-to FILE | --no-encrypt] [--no-report]
                                      run the model proxy on its own, for sidecars and services;
                                      prints its URL and runs until stopped
   pansophical env [--format sh|dotenv|powershell] [--provider P] [--otlp URL] URL...
                                      print the variables that point an agent at running proxies
-  pansophical mcp [--out DIR] [--key FILE] [--encrypt-to FILE | --no-encrypt] -- SERVER [ARGS]
+  pansophical mcp [--out DIR] [--key FILE] [--encrypt-to FILE | --no-encrypt] [--no-report] -- SERVER [ARGS]
                                      run a stdio MCP server and record its messages;
                                      use it in your MCP client in place of SERVER
-  pansophical mcp --http URL [--listen ADDR] [--out DIR] [--key FILE] [--encrypt-to FILE | --no-encrypt]
+  pansophical mcp --http URL [--listen ADDR] [--out DIR] [--key FILE] [--encrypt-to FILE | --no-encrypt] [--no-report]
                                      proxy an HTTP MCP server; prints the local URL to use
   pansophical verify [--key FILE] [--decrypt-key FILE] [--out DIR] [--json] SESSION
                                      check a recording's signatures, chain and stored bodies
+  pansophical report [--redact] [--to FILE] [--key FILE] [--decrypt-key FILE] [--out DIR] [--open] SESSION
+                                     write a recording's HTML report; --redact makes a copy to share
   pansophical sessions [--out DIR] [--decrypt-key FILE]
                                      list recordings, newest first
   pansophical decrypt [--decrypt-key FILE] [--out DIR] --to DIR SESSION
@@ -83,6 +86,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return forwardCommand(os.Stdin, stdout, stderr)
 	case "verify":
 		return verify(args[1:], stdout, stderr)
+	case "report":
+		return reportCommand(args[1:], stdout, stderr)
 	case "sessions":
 		return sessions(args[1:], stdout, stderr)
 	case "decrypt":

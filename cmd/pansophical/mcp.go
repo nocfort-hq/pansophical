@@ -78,10 +78,14 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	rec := mcp.NewRecorder(sess, 0, nil)
+	var code int
 	if upstream != nil {
-		return mcpHTTP(upstream, f.listen, sess, rec, stdout, stderr)
+		code = mcpHTTP(upstream, f.listen, sess, rec, stdout, stderr)
+	} else {
+		code = mcpStdio(f.cmd, sess, rec, stderr)
 	}
-	return mcpStdio(f.cmd, sess, rec, stderr)
+	autoReport(sess.Dir(), f.encrypt.noReport, stderr)
+	return code
 }
 
 func checkLoopback(addr string) error {
