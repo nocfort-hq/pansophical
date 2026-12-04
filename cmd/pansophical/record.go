@@ -22,8 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nocfort-hq/pansophical/internal/forwarder"
 	"github.com/nocfort-hq/pansophical/internal/otel"
-	"github.com/nocfort-hq/pansophical/internal/proxy"
 	"github.com/nocfort-hq/pansophical/internal/recorder"
 	"github.com/nocfort-hq/pansophical/internal/scrub"
 	"github.com/nocfort-hq/pansophical/internal/session"
@@ -155,7 +155,7 @@ func record(args []string, stderr io.Writer) int {
 	if !f.noOTel {
 		spanSink = rec.SubmitSpans
 	}
-	px, err := startProxies(ups, rec.Submit, spanSink)
+	px, err := startProxies(ups, rec, spanSink, stderr)
 	if err != nil {
 		rec.Close()
 		errorf(stderr, "record: %v", errors.Join(err, sess.Close("error")))
@@ -263,24 +263,28 @@ func ollamaURL(v string) (*url.URL, error) {
 }
 
 type proxies struct {
-	secret             string
-	main, ollama, otlp net.Listener
-	servers            []*http.Server
-	receiver           *otel.Receiver // nil with --no-otel
-	session            string         // this recording's name, for MCP proxies the agent starts
+	secret   string
+	sup      *forwarder.Supervisor // the model proxy process (decision 0007)
+	otlp     net.Listener
+	servers  []*http.Server
+	receiver *otel.Receiver // nil with --no-otel
+	session  string         // this recording's name, for MCP proxies the agent starts
 }
 
 func (p *proxies) otlpEndpoint() string { return "http://" + p.otlp.Addr().String() }
 
 func (p *proxies) openAIBase() string {
-	return "http://" + p.main.Addr().String() + "/" + p.secret + "/openai"
+	return "http://" + p.sup.MainAddr() + "/" + p.secret + "/openai"
 }
 
 func (p *proxies) anthropicBase() string {
-	return "http://" + p.main.Addr().String() + "/" + p.secret + "/anthropic"
+	return "http://" + p.sup.MainAddr() + "/" + p.secret + "/anthropic"
 }
 
+// shutdown stops the forwarder (which sends its last copies) and the
+// receiver. Afterwards nothing submits to the recorder.
 func (p *proxies) shutdown() {
+	p.sup.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, s := range p.servers {
@@ -293,52 +297,46 @@ func (p *proxies) shutdown() {
 	}
 }
 
-func startProxies(u upstreams, sink proxy.Sink, spans otel.Sink) (*proxies, error) {
+// forwarderCommand is how record starts its model proxy process.
+var forwarderCommand = func() ([]string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find own executable: %w", err)
+	}
+	return []string{exe, "forward"}, nil
+}
+
+func startProxies(u upstreams, rec *recorder.Recorder, spans otel.Sink, stderr io.Writer) (*proxies, error) {
 	var secret [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
 		return nil, fmt.Errorf("proxy secret: %w", err)
 	}
 	p := &proxies{secret: hex.EncodeToString(secret[:])}
-	mainH, err := proxy.New(proxy.Options{
-		Secret: p.secret,
-		Routes: map[string]proxy.Route{
-			"openai":    {Provider: "openai", Upstream: u.openAI},
-			"anthropic": {Provider: "anthropic", Upstream: u.anthropic},
+	command, err := forwarderCommand()
+	if err != nil {
+		return nil, err
+	}
+	p.sup, err = forwarder.Start(forwarder.Options{
+		Command: command,
+		Config: forwarder.Config{
+			Secret: p.secret, OpenAI: u.openAI.String(), Anthropic: u.anthropic.String(), Ollama: u.ollama.String(),
 		},
-		Sink: sink,
+		Sink: rec.Submit,
+		Lost: rec.Lost,
+		Warn: func(format string, a ...any) { errorf(stderr, "warning: "+format, a...) },
 	})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // prefixed
 	}
-	ollamaH, err := proxy.New(proxy.Options{Single: &proxy.Route{Provider: "ollama", Upstream: u.ollama}, Sink: sink})
-	if err != nil {
-		return nil, err //nolint:wrapcheck // prefixed
-	}
-	lc := net.ListenConfig{}
-	if p.main, err = lc.Listen(context.Background(), "tcp", "127.0.0.1:0"); err != nil {
-		return nil, fmt.Errorf("start proxy: %w", err)
-	}
-	if p.ollama, err = lc.Listen(context.Background(), "tcp", "127.0.0.1:0"); err != nil {
-		return nil, errors.Join(fmt.Errorf("start proxy: %w", err), p.main.Close())
-	}
-	type served struct {
-		l net.Listener
-		s *http.Server
-	}
-	all := []served{
-		{p.main, &http.Server{Handler: mainH, ReadHeaderTimeout: 30 * time.Second}},
-		{p.ollama, &http.Server{Handler: ollamaH, ReadHeaderTimeout: 30 * time.Second}},
-	}
 	if spans != nil {
-		if p.otlp, err = lc.Listen(context.Background(), "tcp", "127.0.0.1:0"); err != nil {
-			return nil, errors.Join(fmt.Errorf("start OpenTelemetry receiver: %w", err), p.main.Close(), p.ollama.Close())
+		if p.otlp, err = (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0"); err != nil {
+			p.sup.Stop()
+			return nil, fmt.Errorf("start OpenTelemetry receiver: %w", err)
 		}
 		p.receiver = otel.New(spans, nil)
-		all = append(all, served{p.otlp, p.receiver.Server()})
-	}
-	for _, x := range all {
-		p.servers = append(p.servers, x.s)
-		go func() { _ = x.s.Serve(x.l) }()
+		s := p.receiver.Server()
+		p.servers = append(p.servers, s)
+		go func() { _ = s.Serve(p.otlp) }()
 	}
 	return p, nil
 }
@@ -350,7 +348,7 @@ func childEnv(p *proxies) []string {
 		parentSessionEnv:     p.session,
 		"OPENAI_BASE_URL":    p.openAIBase(),
 		"ANTHROPIC_BASE_URL": p.anthropicBase(),
-		"OLLAMA_HOST":        p.ollama.Addr().String(),
+		"OLLAMA_HOST":        p.sup.OllamaAddr(),
 	}
 	drop := []string{}
 	if p.receiver != nil {
@@ -396,14 +394,15 @@ func runChild(argv []string, p *proxies, u upstreams, sess *session.Session, act
 		Action:   &adr.Action{Kind: "process", Name: actor.ID},
 		Decision: &adr.Decision{Outcome: "observed"},
 		Body: map[string]any{
-			"command": scrub.Args(argv),
-			"pid":     pid,
-			"os":      runtime.GOOS + "/" + runtime.GOARCH,
-			"otlp":    otlpInfo(p),
+			"command":       scrub.Args(argv),
+			"pid":           pid,
+			"os":            runtime.GOOS + "/" + runtime.GOARCH,
+			"otlp":          otlpInfo(p),
+			"forwarder_pid": int64(p.sup.PID()),
 			"proxy": map[string]string{
 				"openai":    strings.Replace(p.openAIBase(), p.secret, "[secret]", 1),
 				"anthropic": strings.Replace(p.anthropicBase(), p.secret, "[secret]", 1),
-				"ollama":    p.ollama.Addr().String(),
+				"ollama":    p.sup.OllamaAddr(),
 			},
 			"upstreams": map[string]string{
 				"openai":    scrub.String(u.openAI.String()),
@@ -428,9 +427,10 @@ func runChild(argv []string, p *proxies, u upstreams, sess *session.Session, act
 	stop()
 	code, detail := exitStatus(cmd.ProcessState, waitErr)
 	ev := exitEvent(actor, code, time.Since(start), detail)
+	body, _ := ev.Body.(map[string]any)
+	body["forwarder_restarts"] = int64(p.sup.Restarts())
 	if p.receiver != nil {
 		c := p.receiver.Counts()
-		body, _ := ev.Body.(map[string]any)
 		body["otlp"] = map[string]int64{"spans": c.Spans, "rejected_spans": c.Rejected, "log_records": c.LogRecords, "metric_requests": c.MetricRequests}
 	}
 	if _, err := sess.Append(ev); err != nil {

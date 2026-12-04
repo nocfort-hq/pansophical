@@ -347,3 +347,38 @@ func TestHealth(t *testing.T) {
 		t.Errorf("health after the gap was written = %+v", h)
 	}
 }
+
+func TestLostAndByteCap(t *testing.T) {
+	s, signer := newSession(t)
+	store := &blockingStore{Session: s, entered: make(chan struct{}), release: make(chan struct{})}
+	rec := New(store, Options{QueueBytes: 1000})
+	rec.Submit(chatExchange(`{}`, `{}`))
+	<-store.entered // the run loop is now busy with the first job
+	rec.Lost(time.Now(), 2, "forwarder restarted (signal: killed): calls in progress were cut off")
+	big := bytes.Repeat([]byte("x"), 300)
+	for range 5 {
+		ex := chatExchange(`{}`, `{}`)
+		ex.RespBody = big
+		rec.Submit(ex)
+	}
+	if h := rec.Health(); h.Dropped != 2 {
+		t.Errorf("dropped by the byte cap = %d, want 2 (only 3 bodies fit)", h.Dropped)
+	}
+	close(store.release)
+	stats := rec.Close()
+	_ = s.Close("completed")
+	if stats.ModelCalls != 4 || stats.Dropped != 4 {
+		t.Errorf("stats = %+v", stats)
+	}
+	var reasons []string
+	for _, r := range ofType(readRecords(t, s, signer), adr.TypeGap) {
+		var b struct {
+			Reason string `json:"reason"`
+		}
+		_ = json.Unmarshal(r.Body, &b)
+		reasons = append(reasons, b.Reason)
+	}
+	if all := strings.Join(reasons, "|"); len(reasons) != 2 || !strings.Contains(all, "forwarder restarted") || !strings.Contains(all, "queue full") {
+		t.Errorf("gaps = %q", reasons)
+	}
+}

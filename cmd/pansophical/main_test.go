@@ -26,7 +26,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"github.com/nocfort-hq/pansophical/internal/proxy"
+	"github.com/nocfort-hq/pansophical/internal/recorder"
 	"github.com/nocfort-hq/pansophical/internal/session"
 )
 
@@ -38,6 +38,10 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "forward" {
+		// record starts its own executable as the forwarder (decision 0007).
+		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	if os.Getenv("PANSOPHICAL_TEST_AGENT") == "1" {
 		os.Exit(fakeAgent())
 	}
@@ -345,11 +349,13 @@ func TestParseHelpers(t *testing.T) {
 
 func TestChildEnvNoOTelLeavesSettingsAlone(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://mine:4317")
-	p, err := startProxies(upstreams{openAI: mustURL(t, "http://a"), anthropic: mustURL(t, "http://b"), ollama: mustURL(t, "http://c:1")}, func(*proxy.Exchange) {}, nil)
+	sess, _ := testSession(t)
+	rec := recorder.New(sess, recorder.Options{})
+	p, err := startProxies(upstreams{openAI: mustURL(t, "http://a"), anthropic: mustURL(t, "http://b"), ollama: mustURL(t, "http://c:1")}, rec, nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer p.shutdown()
+	defer func() { p.shutdown(); rec.Close(); _ = sess.Close("completed") }()
 	env := strings.Join(childEnv(p), "\n")
 	if !strings.Contains(env, "OTEL_EXPORTER_OTLP_ENDPOINT=http://mine:4317") || strings.Contains(env, "OTEL_EXPORTER_OTLP_INSECURE") {
 		t.Errorf("--no-otel changed OTLP settings:\n%s", env)

@@ -41,6 +41,10 @@ const (
 // DefaultQueueSize is how many exchanges can wait for the recorder.
 const DefaultQueueSize = 1024
 
+// DefaultQueueBytes caps the copied bodies waiting in the queue, so the
+// process that records cannot run out of memory (decision 0007).
+const DefaultQueueBytes = 512 << 20
+
 // maxDecodedBytes caps decompressed bodies.
 const maxDecodedBytes = 64 << 20
 
@@ -57,6 +61,8 @@ type Options struct {
 	Actor adr.Actor
 	// QueueSize defaults to DefaultQueueSize.
 	QueueSize int
+	// QueueBytes defaults to DefaultQueueBytes.
+	QueueBytes int64
 	// Clock defaults to time.Now.
 	Clock func() time.Time
 	// IdentityHeaders are request headers whose value names who the call
@@ -84,6 +90,15 @@ type Health struct {
 type job struct {
 	ex    *proxy.Exchange
 	spans *otel.Batch
+	gap   *lostCopies
+	size  int64
+}
+
+// lostCopies is a gap reported from outside, such as a forwarder restart.
+type lostCopies struct {
+	start  time.Time
+	n      int64
+	reason string
 }
 
 // Recorder writes exchanges to a Store.
@@ -95,6 +110,7 @@ type Recorder struct {
 	once  sync.Once
 
 	dropped      atomic.Int64
+	queuedBytes  atomic.Int64
 	totalDropped atomic.Int64
 	dropMu       sync.Mutex
 	dropStart    time.Time
@@ -117,6 +133,9 @@ func New(store Store, opts Options) *Recorder {
 	if opts.QueueSize <= 0 {
 		opts.QueueSize = DefaultQueueSize
 	}
+	if opts.QueueBytes <= 0 {
+		opts.QueueBytes = DefaultQueueBytes
+	}
 	if opts.Clock == nil {
 		opts.Clock = time.Now
 	}
@@ -135,7 +154,16 @@ func New(store Store, opts Options) *Recorder {
 
 // Submit queues an exchange without blocking. It is a proxy.Sink.
 func (r *Recorder) Submit(ex *proxy.Exchange) {
-	r.enqueue(job{ex: ex}, ex.Start, 1)
+	r.enqueue(job{ex: ex, size: int64(len(ex.ReqBody) + len(ex.RespBody))}, ex.Start, 1)
+}
+
+// Lost records that n model calls from start on could not be copied, for
+// example because the forwarder died while serving them. It never blocks.
+func (r *Recorder) Lost(start time.Time, n int64, reason string) {
+	if n <= 0 {
+		return
+	}
+	r.enqueue(job{gap: &lostCopies{start: start, n: n, reason: reason}}, start, n)
 }
 
 // SubmitSpans queues a span batch without blocking. It is an otel.Sink and
@@ -145,18 +173,28 @@ func (r *Recorder) SubmitSpans(b *otel.Batch) bool {
 }
 
 func (r *Recorder) enqueue(j job, at time.Time, n int64) bool {
+	if r.queuedBytes.Add(j.size) > r.opts.QueueBytes && j.size > 0 {
+		r.queuedBytes.Add(-j.size)
+		r.noteDrop(at, n)
+		return false
+	}
 	select {
 	case r.queue <- j:
 		return true
 	default:
-		r.dropMu.Lock()
-		if r.dropped.Load() == 0 {
-			r.dropStart = at
-		}
-		r.dropped.Add(n)
-		r.dropMu.Unlock()
+		r.queuedBytes.Add(-j.size)
+		r.noteDrop(at, n)
 		return false
 	}
+}
+
+func (r *Recorder) noteDrop(at time.Time, n int64) {
+	r.dropMu.Lock()
+	defer r.dropMu.Unlock()
+	if r.dropped.Load() == 0 {
+		r.dropStart = at
+	}
+	r.dropped.Add(n)
 }
 
 // Close stops accepting exchanges, writes everything queued and returns
@@ -180,10 +218,17 @@ func (r *Recorder) Health() Health {
 func (r *Recorder) run() {
 	defer close(r.done)
 	for j := range r.queue {
+		r.queuedBytes.Add(-j.size)
 		r.writeDropGap()
-		if j.ex != nil {
+		switch {
+		case j.gap != nil:
+			r.handleSafely(j.gap.start, j.gap.n, func() error {
+				r.totalDropped.Add(j.gap.n)
+				return r.store.Gap(j.gap.start, r.opts.Clock(), j.gap.n, truncate(clean(j.gap.reason), 1000))
+			})
+		case j.ex != nil:
 			r.handleSafely(j.ex.Start, 1, func() error { return r.handle(j.ex) })
-		} else {
+		default:
 			r.handleSafely(j.spans.Received, int64(j.spans.Spans), func() error { return r.handleSpans(j.spans) })
 		}
 	}

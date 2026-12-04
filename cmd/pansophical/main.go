@@ -73,6 +73,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return proxyCommand(args[1:], stdout, stderr)
 	case "env":
 		return envCommand(args[1:], stdout, stderr)
+	case "forward": // internal: started by record (decision 0007)
+		return forwardCommand(os.Stdin, stdout, stderr)
 	case "verify":
 		return verify(args[1:], stdout, stderr)
 	case "sessions":

@@ -21,7 +21,7 @@ For an agent that runs as a service (a Kubernetes pod, an ECS task, a compose se
 
 If your app sends who a call is for (OpenAI `user` or `safety_identifier`, Anthropic `metadata.user_id`, or a header you name with `--identity-header`), each call records it, marked as reported by the app and never as verified.
 
-`record` points your agent's model SDKs at a local proxy by setting `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `OLLAMA_HOST` for the agent only. If you already set one of these (for DeepSeek, vLLM, LiteLLM or a remote Ollama), calls still go there. It also sets `OTEL_EXPORTER_OTLP_ENDPOINT`, so agent frameworks that send OpenTelemetry traces (OpenLLMetry, OpenInference, Spring AI and others) report their agents, tools and retrieval steps into the same recording; `--no-otel` turns that off. API keys are passed through to the provider and never written to disk. How it works: [decision note 0003](docs/decisions/0003-model-proxy-and-record.md).
+`record` points your agent's model SDKs at a local proxy by setting `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `OLLAMA_HOST` for the agent only. If you already set one of these (for DeepSeek, vLLM, LiteLLM or a remote Ollama), calls still go there. It also sets `OTEL_EXPORTER_OTLP_ENDPOINT`, so agent frameworks that send OpenTelemetry traces (OpenLLMetry, OpenInference, Spring AI and others) report their agents, tools and retrieval steps into the same recording; `--no-otel` turns that off. API keys are passed through to the provider and never written to disk. The proxy runs in its own process and is restarted at once if it fails, so Pansophical is never the reason your agent stops working. How it works: [decision note 0003](docs/decisions/0003-model-proxy-and-record.md).
 
 ## What it will do (v0.1)
 
