@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -237,4 +239,80 @@ func BenchmarkRelay(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func TestRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		line, method, reply string
+		refuse              bool
+	}{
+		{`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{}}`, "tools/call", `"id":7`, true},
+		{`{"jsonrpc":"2.0","method":"notifications/initialized"}`, "notifications/initialized", "", true},
+		{`{"jsonrpc":"2.0","id":3,"result":{}}`, "", "", false},
+		{`[{"jsonrpc":"2.0","id":1,"method":"a"},{"jsonrpc":"2.0","method":"b"}]`, "a,b", `[{`, true},
+		{`not json`, "", "", false},
+		{"", "", "", false},
+	} {
+		refuse, reply, method := Refusal([]byte(tc.line))
+		if refuse != tc.refuse || method != tc.method || (tc.reply == "") != (reply == nil) || !strings.Contains(string(reply), tc.reply) {
+			t.Errorf("Refusal(%s) = %v %s %q", tc.line, refuse, reply, method)
+		}
+		if reply != nil && (!bytes.HasSuffix(reply, []byte("\n")) || !strings.Contains(string(reply), `"code":-32000`)) {
+			t.Errorf("reply %s", reply)
+		}
+	}
+}
+
+func TestRefusedRecordAndHealth(t *testing.T) {
+	s, signer := newSession(t)
+	r := NewRecorder(s, 0, nil)
+	if !r.Healthy() {
+		t.Fatal("a new recorder is not healthy")
+	}
+	r.Refused("tools/call", time.Now())
+	r.Close()
+	_ = s.Close("completed")
+	got := ofType(records(t, s, signer), TypeRefused)
+	if len(got) != 1 || got[0].Action.Name != "tools/call" || got[0].Decision.Outcome != "error" {
+		t.Fatalf("refused = %+v", got)
+	}
+}
+
+// failStore fails every Append while fail is set, like a full disk.
+type failStore struct {
+	*session.Session
+	fail atomic.Bool
+}
+
+func (f *failStore) Append(e adr.Event) (adr.Record, error) {
+	if f.fail.Load() {
+		return adr.Record{}, errors.New("disk full")
+	}
+	return f.Session.Append(e) //nolint:wrapcheck // test
+}
+
+func TestHealthFollowsWrites(t *testing.T) {
+	s, _ := newSession(t)
+	st := &failStore{Session: s}
+	st.fail.Store(true)
+	r := NewRecorder(st, 0, nil)
+	r.Submit(Message{Dir: ClientToServer, Raw: []byte(`{"jsonrpc":"2.0","method":"notifications/x"}`), At: time.Now()})
+	r.Refused("tools/call", time.Now())
+	deadline := time.Now().Add(5 * time.Second)
+	for r.Healthy() {
+		if time.Now().After(deadline) {
+			t.Fatal("failing writes did not make the recorder unhealthy")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	st.fail.Store(false)
+	r.Refused("tools/call", time.Now()) // succeeds and writes the gap
+	for !r.Healthy() {
+		if time.Now().After(deadline) {
+			t.Fatal("recorder did not recover once writes worked")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	r.Close()
+	_ = s.Close("completed")
 }

@@ -382,3 +382,20 @@ func TestLostAndByteCap(t *testing.T) {
 		t.Errorf("gaps = %q", reasons)
 	}
 }
+
+func TestRefusedCall(t *testing.T) {
+	s, signer := newSession(t)
+	r := New(s, Options{Actor: adr.Actor{Type: "agent", ID: "bot"}})
+	r.Refused(&proxy.Exchange{Provider: "openai", Method: "POST", Path: "/chat/completions?api_key=x", Upstream: "https://api.openai.com/v1", Start: time.Now(), Status: proxy.RefusedStatus})
+	r.Close()
+	_ = s.Close("completed")
+	got := ofType(readRecords(t, s, signer), TypeRefused)
+	if len(got) != 1 || got[0].Decision.Outcome != "error" || got[0].Action.Target != "api.openai.com" {
+		t.Fatalf("refused records = %+v", got)
+	}
+	var b map[string]any
+	_ = json.Unmarshal(got[0].Body, &b)
+	if b["path"] != "/chat/completions" || b["host"] != "api.openai.com" || b["method"] != "POST" {
+		t.Errorf("body = %v", b)
+	}
+}

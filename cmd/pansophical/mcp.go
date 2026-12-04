@@ -4,6 +4,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -37,6 +39,7 @@ const parentSessionEnv = "PANSOPHICAL_PARENT_SESSION"
 type mcpFlags struct {
 	out, key, httpURL, listen string
 	encrypt                   encryptFlags
+	requireRecord             bool
 	cmd                       []string
 }
 
@@ -51,6 +54,7 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&f.httpURL, "http", "", "URL of a Streamable HTTP MCP server to proxy (instead of a stdio command)")
 	fs.StringVar(&f.listen, "listen", "127.0.0.1:0", "local address for the HTTP proxy (loopback only)")
 	f.encrypt.register(fs)
+	fs.BoolVar(&f.requireRecord, "require-record", false, requireRecordHelp)
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -80,9 +84,9 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 	rec := mcp.NewRecorder(sess, 0, nil)
 	var code int
 	if upstream != nil {
-		code = mcpHTTP(upstream, f.listen, sess.Session, rec, stdout, stderr)
+		code = mcpHTTP(upstream, f.listen, sess.Session, rec, f.requireRecord, stdout, stderr)
 	} else {
-		code = mcpStdio(f.cmd, sess.Session, rec, stderr)
+		code = mcpStdio(f.cmd, sess.Session, rec, f.requireRecord, stderr)
 	}
 	autoReport(sess.Dir(), f.encrypt.noReport, stderr)
 	sess.waitSealing()
@@ -142,7 +146,7 @@ func mcpFinish(sess *session.Session, rec *mcp.Recorder, code int, start time.Ti
 
 // mcpStdio runs the server as a child, relaying stdin and stdout unchanged
 // and cutting copies into messages for the recorder.
-func mcpStdio(argv []string, sess *session.Session, rec *mcp.Recorder, stderr io.Writer) int {
+func mcpStdio(argv []string, sess *session.Session, rec *mcp.Recorder, requireRecord bool, stderr io.Writer) int {
 	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...) //nolint:gosec // running the user's server is the point
 	cmd.Stderr = os.Stderr
 	childIn, err := cmd.StdinPipe()
@@ -156,7 +160,7 @@ func mcpStdio(argv []string, sess *session.Session, rec *mcp.Recorder, stderr io
 		return exitUsage
 	}
 	start := time.Now()
-	if err := mcpStart(sess, "stdio", map[string]any{"command": scrub.Args(argv), "server": truncateID(filepath.Base(argv[0]))}); err != nil {
+	if err := mcpStart(sess, "stdio", map[string]any{"command": scrub.Args(argv), "server": truncateID(filepath.Base(argv[0])), "require_record": requireRecord}); err != nil {
 		errorf(stderr, "mcp: %v", err)
 		return exitUsage
 	}
@@ -169,15 +173,43 @@ func mcpStdio(argv []string, sess *session.Session, rec *mcp.Recorder, stderr io
 
 	toServer := &mcp.LineSplitter{Dir: mcp.ClientToServer, Sink: rec.Submit, Clock: time.Now}
 	toClient := &mcp.LineSplitter{Dir: mcp.ServerToClient, Sink: rec.Submit, Clock: time.Now}
+	toClientOut := io.Writer(os.Stdout)
+	var refuse func(line []byte) bool
+	if requireRecord {
+		// Whole lines only, so a refusal never lands inside a server message.
+		lw := &lineWriter{w: os.Stdout}
+		toClientOut = lw
+		refuse = func(line []byte) bool {
+			if rec.Healthy() {
+				return false
+			}
+			no, reply, method := mcp.Refusal(line)
+			if !no {
+				return false
+			}
+			if reply != nil {
+				_ = lw.writeLine(reply)
+			}
+			rec.Refused(method, time.Now())
+			return true
+		}
+	}
 	go func() {
 		// When the client closes stdin, close the server's, as the client would.
-		_, _ = io.Copy(childIn, io.TeeReader(os.Stdin, toServer))
+		if refuse == nil {
+			_, _ = io.Copy(childIn, io.TeeReader(os.Stdin, toServer))
+		} else {
+			copyLines(childIn, os.Stdin, toServer, refuse)
+		}
 		toServer.Flush()
 		_ = childIn.Close()
 	}()
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		_, _ = io.Copy(os.Stdout, io.TeeReader(childOut, toClient))
+		_, _ = io.Copy(toClientOut, io.TeeReader(childOut, toClient))
+		if lw, ok := toClientOut.(*lineWriter); ok {
+			lw.flush()
+		}
 		toClient.Flush()
 	})
 	wg.Wait() // the server's stdout ends when it exits
@@ -189,18 +221,23 @@ func mcpStdio(argv []string, sess *session.Session, rec *mcp.Recorder, stderr io
 }
 
 // mcpHTTP proxies a Streamable HTTP MCP server until interrupted.
-func mcpHTTP(upstream *url.URL, listen string, sess *session.Session, rec *mcp.Recorder, stdout, stderr io.Writer) int {
+func mcpHTTP(upstream *url.URL, listen string, sess *session.Session, rec *mcp.Recorder, requireRecord bool, stdout, stderr io.Writer) int {
 	var secret [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
 		errorf(stderr, "mcp: %v", err)
 		return exitUsage
 	}
 	sec := hex.EncodeToString(secret[:])
-	h, err := proxy.New(proxy.Options{
+	popts := proxy.Options{
 		Secret: sec,
 		Single: &proxy.Route{Provider: "mcp", Upstream: upstream},
 		Sink:   func(ex *proxy.Exchange) { submitExchange(rec, ex) },
-	})
+	}
+	if requireRecord {
+		popts.Gate = rec.Healthy
+		popts.Refused = func(ex *proxy.Exchange) { rec.Refused(ex.Method+" "+ex.Path, ex.Start) }
+	}
+	h, err := proxy.New(popts)
 	if err != nil {
 		errorf(stderr, "mcp: %v", err)
 		return exitUsage
@@ -212,7 +249,7 @@ func mcpHTTP(upstream *url.URL, listen string, sess *session.Session, rec *mcp.R
 	}
 	start := time.Now()
 	local := "http://" + l.Addr().String() + "/" + sec
-	if err := mcpStart(sess, "http", map[string]any{"upstream": scrub.String(upstream.String()), "listen": l.Addr().String()}); err != nil {
+	if err := mcpStart(sess, "http", map[string]any{"upstream": scrub.String(upstream.String()), "listen": l.Addr().String(), "require_record": requireRecord}); err != nil {
 		_ = l.Close()
 		errorf(stderr, "mcp: %v", err)
 		return exitUsage
@@ -251,4 +288,65 @@ func submitExchange(rec *mcp.Recorder, ex *proxy.Exchange) {
 		return
 	}
 	rec.Submit(mcp.Message{Dir: mcp.ServerToClient, Raw: ex.RespBody, Trunc: ex.RespTrunc, At: end})
+}
+
+// lineWriter writes to w in whole lines: bytes after the last newline wait
+// for the rest of their line. writeLine adds a line of its own between
+// them, never inside one.
+type lineWriter struct {
+	mu      sync.Mutex
+	w       io.Writer
+	partial []byte
+}
+
+func (l *lineWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	buf := append(l.partial, p...)
+	cut := bytes.LastIndexByte(buf, '\n') + 1
+	l.partial = append([]byte(nil), buf[cut:]...)
+	if cut == 0 {
+		return len(p), nil
+	}
+	if _, err := l.w.Write(buf[:cut]); err != nil {
+		return 0, fmt.Errorf("write: %w", err)
+	}
+	return len(p), nil
+}
+
+// flush writes what is left of an unfinished last line.
+func (l *lineWriter) flush() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.partial) > 0 {
+		_, _ = l.w.Write(l.partial)
+		l.partial = nil
+	}
+}
+
+func (l *lineWriter) writeLine(line []byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, err := l.w.Write(line); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	return nil
+}
+
+// copyLines copies src to dst line by line, also writing each line passed
+// on to tee. A line for which refuse returns true is not passed on.
+func copyLines(dst io.Writer, src io.Reader, tee io.Writer, refuse func([]byte) bool) {
+	br := bufio.NewReaderSize(src, 64*1024)
+	for {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 && !refuse(line) {
+			if _, werr := dst.Write(line); werr != nil {
+				return
+			}
+			_, _ = tee.Write(line)
+		}
+		if err != nil {
+			return
+		}
+	}
 }

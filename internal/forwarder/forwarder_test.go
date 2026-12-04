@@ -36,6 +36,12 @@ func childMain(mode string) int {
 	if err != nil {
 		return 2
 	}
+	if mode == "child-controlled" {
+		if err := ServeControlled(cfg, Listeners, os.Stdout, rest); err != nil {
+			return 2
+		}
+		return 0
+	}
 	stop := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(io.Discard, rest)
@@ -308,4 +314,66 @@ func BenchmarkFrames(b *testing.B) {
 	}
 	_ = pw.Close()
 	<-done
+}
+
+// With RequireRecord, the child refuses new calls while the parent says
+// recording is broken, and passes the refusals back.
+func TestRequireRecord(t *testing.T) {
+	up := upstream(t, nil)
+	c := &collector{}
+	var healthy atomic.Bool
+	healthy.Store(true)
+	var mu sync.Mutex
+	var refused []*proxy.Exchange
+	s, err := Start(Options{
+		Command: []string{os.Args[0], "child-controlled"},
+		Config:  Config{Secret: secret, OpenAI: up.URL + "/v1", Anthropic: up.URL, Ollama: up.URL, RequireRecord: true},
+		Sink:    c.sink,
+		Lost:    c.lostFn,
+		Healthy: healthy.Load,
+		Refused: func(ex *proxy.Exchange) {
+			mu.Lock()
+			defer mu.Unlock()
+			refused = append(refused, ex)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if err := call(s.MainAddr(), "/chat/completions"); err != nil {
+		t.Fatalf("healthy call: %v", err)
+	}
+	healthy.Store(false)
+	waitUntil(t, func() bool { return call(s.MainAddr(), "/chat/completions?k=v") != nil })
+	healthy.Store(true)
+	waitUntil(t, func() bool { return call(s.MainAddr(), "/chat/completions") == nil })
+	s.Stop()
+	mu.Lock()
+	defer mu.Unlock()
+	// Calls made while the child had not yet heard "up" are refused too.
+	if len(refused) == 0 {
+		t.Fatal("nothing refused")
+	}
+	for _, ex := range refused {
+		if ex.Status != proxy.RefusedStatus || ex.Path != "/chat/completions" || len(ex.ReqBody) != 0 {
+			t.Errorf("refused = %+v", ex)
+		}
+	}
+	// Every call forwarded was copied (calls made before the child heard
+	// "down" were forwarded and copied too).
+	if n, lost := c.counts(); n < 2 || lost != 0 {
+		t.Errorf("copies %d lost %d, want at least 2 and 0", n, lost)
+	}
+}
+
+func waitUntil(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

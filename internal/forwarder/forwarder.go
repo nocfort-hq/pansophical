@@ -34,12 +34,24 @@ type Config struct {
 	CaptureBytes int      `json:"capture_bytes,omitzero"`
 	Inherited    bool     `json:"inherited"`      // listeners are file descriptors 3 and 4
 	Addrs        []string `json:"addrs,omitzero"` // otherwise bind these (main, ollama)
+	// RequireRecord refuses new calls while recording is known to be
+	// broken (decision note 0010): when the parent says so on stdin, or
+	// when this process cannot pass copies to the parent.
+	RequireRecord bool `json:"require_record,omitzero"`
 }
+
+// Control lines the parent writes on the child's stdin after the
+// configuration, when RequireRecord is set.
+const (
+	ControlDown = "down" // recording is broken: refuse new calls
+	ControlUp   = "up"   // recording works again
+)
 
 // Frame is one message from the child to the parent.
 type Frame struct {
 	Ready    bool            // sent once, when the child is serving
 	Ex       *proxy.Exchange // a finished exchange, or nil for a heartbeat
+	Refused  *proxy.Exchange // a call refused under RequireRecord
 	Dropped  int64           // copies dropped since the last frame
 	InFlight int64           // requests being served when the frame was sent
 }
@@ -71,9 +83,34 @@ func ReadConfig(r io.Reader) (Config, *bufio.Reader, error) {
 	return cfg, br, nil
 }
 
+// ServeControlled runs the child with the parent's control stream: the
+// rest of stdin after the configuration. Each line updates whether
+// recording works; the end of the stream means stop.
+func ServeControlled(cfg Config, listeners func(Config) ([]net.Listener, error), out io.Writer, control io.Reader) error {
+	stop := make(chan struct{})
+	var down atomic.Bool
+	go func() {
+		defer close(stop)
+		sc := bufio.NewScanner(control)
+		for sc.Scan() {
+			switch sc.Text() {
+			case ControlDown:
+				down.Store(true)
+			case ControlUp:
+				down.Store(false)
+			}
+		}
+	}()
+	return serve(cfg, listeners, out, stop, func() bool { return !down.Load() })
+}
+
 // Serve runs the child: it serves until stop is closed, then drains and
 // returns. Frames go to out, which must be the pipe to the parent.
 func Serve(cfg Config, listeners func(Config) ([]net.Listener, error), out io.Writer, stop <-chan struct{}) error {
+	return serve(cfg, listeners, out, stop, func() bool { return true })
+}
+
+func serve(cfg Config, listeners func(Config) ([]net.Listener, error), out io.Writer, stop <-chan struct{}, parentOK func() bool) error {
 	routes, ollama, err := cfg.upstreams()
 	if err != nil {
 		return err
@@ -84,11 +121,18 @@ func Serve(cfg Config, listeners func(Config) ([]net.Listener, error), out io.Wr
 	}
 	w := newWriter(out)
 	defer w.close()
-	mainH, err := proxy.New(proxy.Options{Secret: cfg.Secret, Routes: routes, Sink: w.exchange, CaptureBytes: cfg.CaptureBytes})
+	mainOpts := proxy.Options{Secret: cfg.Secret, Routes: routes, Sink: w.exchange, CaptureBytes: cfg.CaptureBytes}
+	ollamaOpts := proxy.Options{Single: ollama, Sink: w.exchange, CaptureBytes: cfg.CaptureBytes}
+	if cfg.RequireRecord {
+		gate := func() bool { return parentOK() && w.healthy() }
+		mainOpts.Gate, mainOpts.Refused = gate, w.refused
+		ollamaOpts.Gate, ollamaOpts.Refused = gate, w.refused
+	}
+	mainH, err := proxy.New(mainOpts)
 	if err != nil {
 		return fmt.Errorf("forward: %w", err)
 	}
-	ollamaH, err := proxy.New(proxy.Options{Single: ollama, Sink: w.exchange, CaptureBytes: cfg.CaptureBytes})
+	ollamaH, err := proxy.New(ollamaOpts)
 	if err != nil {
 		return fmt.Errorf("forward: %w", err)
 	}
@@ -184,8 +228,22 @@ type writer struct {
 	once     sync.Once
 	dropped  atomic.Int64
 	inFlight atomic.Int64
-	mu       sync.Mutex // guards closed against sends racing close
+	broken   atomic.Bool // the pipe to the parent failed
+	mu       sync.Mutex  // guards closed against sends racing close
 	closed   bool
+}
+
+// healthy reports whether copies can reach the parent: the pipe works and
+// the queue has room.
+func (w *writer) healthy() bool {
+	return !w.broken.Load() && len(w.queue) < cap(w.queue)
+}
+
+// refused is the proxy's sink for refused calls.
+func (w *writer) refused(ex *proxy.Exchange) {
+	if !w.send(Frame{Refused: ex}) {
+		w.dropped.Add(1)
+	}
 }
 
 func newWriter(out io.Writer) *writer {
@@ -227,7 +285,6 @@ func (w *writer) send(f Frame) bool {
 func (w *writer) run(out io.Writer) {
 	defer close(w.done)
 	enc := gob.NewEncoder(out)
-	broken := false
 	var lastInFlight int64
 	tick := time.NewTicker(heartbeat)
 	defer tick.Stop()
@@ -235,11 +292,11 @@ func (w *writer) run(out io.Writer) {
 		f.Dropped = w.dropped.Swap(0)
 		f.InFlight = w.inFlight.Load()
 		lastInFlight = f.InFlight
-		if broken {
+		if w.broken.Load() {
 			return // the parent is gone: keep forwarding, discard copies
 		}
 		if err := enc.Encode(&f); err != nil {
-			broken = true
+			w.broken.Store(true)
 		}
 	}
 	for {

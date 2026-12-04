@@ -68,6 +68,30 @@ type Options struct {
 	Transport http.RoundTripper
 	// Clock defaults to time.Now.
 	Clock func() time.Time
+	// Gate, when set, is asked before each request is forwarded. When it
+	// returns false the request is not forwarded: the client gets
+	// RefusedStatus with RefusedBody, and Refused (if set) gets the
+	// exchange, without bodies or query string (--require-record,
+	// decision note 0010).
+	Gate    func() bool
+	Refused Sink
+}
+
+// The reply to a request that Gate refused.
+const (
+	RefusedStatus = http.StatusServiceUnavailable
+	RefusedBody   = `{"error":{"type":"pansophical_recording_unavailable","code":"recording_unavailable","message":"Pansophical did not forward this call: recording is not working right now and --require-record is set. Retry shortly; the Pansophical output names the cause."}}`
+)
+
+// WriteRefused writes the reply to a refused request.
+func WriteRefused(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Retry-After", "1")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Pansophical-Refused", "require-record")
+	w.WriteHeader(RefusedStatus)
+	_, _ = io.WriteString(w, RefusedBody)
 }
 
 // Handler is the proxy's http.Handler.
@@ -163,6 +187,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := h.opts.Clock()
+	if h.opts.Gate != nil && !h.opts.Gate() {
+		WriteRefused(w)
+		if h.opts.Refused != nil {
+			h.opts.Refused(&Exchange{Provider: provider, Method: r.Method, Path: rest, Upstream: upstream.String(), Start: start, Status: RefusedStatus})
+		}
+		return
+	}
 	ex := &Exchange{
 		Provider:  provider,
 		Method:    r.Method,

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -331,4 +332,33 @@ func benchFirstByte(b *testing.B, target string) {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 	}
+}
+
+// A closed gate refuses the call before it reaches the upstream
+// (--require-record, decision note 0010).
+func TestGateRefuses(t *testing.T) {
+	var hits atomic.Int64
+	var open atomic.Bool
+	refused := newSink()
+	px, s, _ := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, `{}`)
+	}), Options{Gate: open.Load, Refused: refused.add})
+	resp := do(t, http.MethodPost, px.URL+"/"+secret+"/openai/chat/completions?key=x", strings.NewReader(`{"model":"m"}`))
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != RefusedStatus || resp.Header.Get("Retry-After") != "1" || string(b) != RefusedBody || hits.Load() != 0 {
+		t.Fatalf("refused reply = %d %q %s, upstream hits %d", resp.StatusCode, resp.Header.Get("Retry-After"), b, hits.Load())
+	}
+	ex := refused.next(t)
+	if ex.Path != "/chat/completions" || ex.Method != http.MethodPost || ex.Provider != "openai" || ex.ReqBody != nil {
+		t.Errorf("refused exchange = %+v", ex)
+	}
+	open.Store(true)
+	resp = do(t, http.MethodPost, px.URL+"/"+secret+"/openai/chat/completions", strings.NewReader(`{}`))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || hits.Load() != 1 {
+		t.Fatalf("open gate = %d, hits %d", resp.StatusCode, hits.Load())
+	}
+	_ = s.next(t)
 }

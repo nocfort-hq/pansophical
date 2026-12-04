@@ -32,6 +32,16 @@ const (
 	TypeToolCall     = "pansophical.mcp_tool_call"
 	TypeRequest      = "pansophical.mcp_request"
 	TypeNotification = "pansophical.mcp_notification"
+	// TypeRefused is a message not passed on because recording was broken
+	// and --require-record was set (decision note 0010).
+	TypeRefused = "pansophical.refused"
+)
+
+// RefusedCode and RefusedMessage make the JSON-RPC error a client gets for
+// a refused request.
+const (
+	RefusedCode    = -32000
+	RefusedMessage = "Pansophical did not forward this request: recording is not working right now and --require-record is set. Retry shortly; the Pansophical output names the cause."
 )
 
 // Directions of a message.
@@ -58,7 +68,10 @@ type Message struct {
 	Dir   string
 	Raw   []byte
 	Trunc bool
-	At    time.Time
+	// Refused, when set, records a refused message instead (the JSON-RPC
+	// method or HTTP request refused); Raw is empty.
+	Refused string
+	At      time.Time
 }
 
 // Stats counts what was recorded.
@@ -104,6 +117,7 @@ type Recorder struct {
 	failed       int64
 	failStart    time.Time
 	failReason   string
+	failing      atomic.Bool
 	counted      map[string]int64 // notifications counted, not recorded
 	toolCalls    atomic.Int64
 	requests     atomic.Int64
@@ -156,10 +170,27 @@ func (r *Recorder) Counted() map[string]int64 { return r.counted }
 // Client is the MCP client's name from initialize. Call after Close.
 func (r *Recorder) Client() string { return r.client }
 
+// Healthy reports whether messages can be recorded right now: nothing is
+// being dropped, writes succeed and the queue has room. Safe to call at
+// any time.
+func (r *Recorder) Healthy() bool {
+	return r.dropped.Load() == 0 && !r.failing.Load() && len(r.queue) < cap(r.queue)
+}
+
+// Refused records that a message was not passed on (--require-record).
+// what is the JSON-RPC method, or the HTTP method and path.
+func (r *Recorder) Refused(what string, at time.Time) {
+	r.Submit(Message{Dir: ClientToServer, Refused: what, At: at})
+}
+
 func (r *Recorder) run() {
 	defer close(r.done)
 	for m := range r.queue {
 		r.writeDropGap()
+		if m.Refused != "" {
+			r.safely(m.At, func() error { return r.writeRefused(m) })
+			continue
+		}
 		r.safely(m.At, func() error { return r.handle(m) })
 	}
 	r.writeDropGap()
@@ -195,6 +226,7 @@ func (r *Recorder) noteFailure(at time.Time, err error) {
 		r.failStart, r.failReason = at, err.Error()
 	}
 	r.failed++
+	r.failing.Store(true)
 }
 
 func (r *Recorder) writeFailGap() {
@@ -203,7 +235,72 @@ func (r *Recorder) writeFailGap() {
 	}
 	if r.store.Gap(r.failStart, r.clock(), r.failed, "could not record: "+clean(r.failReason, 1000)) == nil {
 		r.failed = 0
+		r.failing.Store(false)
 	}
+}
+
+func (r *Recorder) writeRefused(m Message) error {
+	_, err := r.store.Append(adr.Event{
+		Type:     TypeRefused,
+		Actor:    r.actor(),
+		Action:   &adr.Action{Kind: "other", Name: clean(m.Refused, 200), Target: r.target()},
+		Decision: &adr.Decision{Outcome: "error", Reason: "require_record: recording unavailable"},
+		Body: map[string]any{
+			"time": m.At.UTC().Format(time.RFC3339Nano), "method": clean(m.Refused, 200),
+			"reason": "recording unavailable (--require-record)",
+		},
+	})
+	return err //nolint:wrapcheck // session errors are already prefixed
+}
+
+// Refusal says what to do with a client-to-server line while recording is
+// broken under --require-record. A request (method and id) is not passed
+// on and gets reply, a JSON-RPC error line; a notification (method, no
+// id) is not passed on and gets no reply; anything else, such as the
+// client's response to a server request, passes. method names what was
+// refused.
+func Refusal(line []byte) (refuse bool, reply []byte, method string) {
+	raw := bytes.TrimSpace(line)
+	if len(raw) == 0 {
+		return false, nil, ""
+	}
+	one := func(v jsontext.Value) (bool, []byte, string) {
+		var w wire
+		if json.Unmarshal(v, &w) != nil || w.Method == "" {
+			return false, nil, ""
+		}
+		if len(w.ID) == 0 || string(w.ID) == "null" {
+			return true, nil, w.Method
+		}
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": w.ID, "error": map[string]any{"code": RefusedCode, "message": RefusedMessage}})
+		return true, b, w.Method
+	}
+	var batch []jsontext.Value
+	if raw[0] != '[' || json.Unmarshal(raw, &batch) != nil {
+		refuse, reply, method := one(raw)
+		if reply != nil {
+			reply = append(reply, '\n')
+		}
+		return refuse, reply, method
+	}
+	var replies []jsontext.Value
+	var methods []string
+	for _, v := range batch {
+		if refuse, reply, method := one(v); refuse {
+			methods = append(methods, method)
+			if reply != nil {
+				replies = append(replies, reply)
+			}
+		}
+	}
+	if len(methods) == 0 {
+		return false, nil, ""
+	}
+	if len(replies) > 0 {
+		reply, _ = json.Marshal(replies)
+		reply = append(reply, '\n')
+	}
+	return true, reply, strings.Join(methods, ",")
 }
 
 func (r *Recorder) writeDropGap() {

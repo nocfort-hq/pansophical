@@ -144,7 +144,12 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	actor := adr.Actor{Type: "agent", ID: truncateID(agentName(f.agent))}
 	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders})
-	ph, err := proxy.New(proxy.Options{Single: &proxy.Route{Provider: f.provider, Upstream: upstream}, Sink: rec.Submit})
+	popts := proxy.Options{Single: &proxy.Route{Provider: f.provider, Upstream: upstream}, Sink: rec.Submit}
+	if f.requireRecord {
+		popts.Gate = func() bool { return !rec.Health().Degraded }
+		popts.Refused = rec.Refused
+	}
+	ph, err := proxy.New(popts)
 	if err != nil {
 		closeListeners()
 		rec.Close()
@@ -170,6 +175,7 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			"identity_headers": idHeaders,
 			"os":               runtime.GOOS + "/" + runtime.GOARCH,
 			"encryption":       encryptionInfo(sess.Session),
+			"require_record":   f.requireRecord,
 		},
 	})
 	if err != nil {

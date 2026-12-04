@@ -25,12 +25,7 @@ func forwardCommand(stdin io.Reader, stdout, stderr io.Writer) int {
 		errorf(stderr, "%v", err)
 		return exitUsage
 	}
-	stop := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(io.Discard, rest)
-		close(stop)
-	}()
-	if err := forwarder.Serve(cfg, forwarder.Listeners, stdout, stop); err != nil {
+	if err := forwarder.ServeControlled(cfg, forwarder.Listeners, stdout, rest); err != nil {
 		errorf(stderr, "%v", err)
 		return exitUsage
 	}
