@@ -8,6 +8,7 @@
 //	  part-0001.jsonl
 //	  part-0002.jsonl        (after rotation)
 //	  blobs/<sha256>.gz
+//	  session.lock           (while the session is open, decision note 0010)
 //
 // An encrypted session (decision note 0008) holds instead:
 //
@@ -76,6 +77,8 @@ type Session struct {
 	w         *adr.Writer
 	partStart time.Time
 	closed    bool
+	lock      *sessionLock
+	lockErr   error
 }
 
 // Create makes a new session folder under opts.Out and writes the chain's
@@ -107,26 +110,40 @@ func Create(opts Options) (*Session, error) {
 		return nil, fmt.Errorf("session: create blobs folder: %w", err)
 	}
 	s := &Session{dir: dir, opts: opts}
-	if opts.EncryptTo != nil {
-		sk, file, err := vault.NewSessionKey(opts.EncryptTo)
+	// Without a lock (some network file systems) the session still runs,
+	// but it can never be sealed automatically after a crash.
+	s.lock, s.lockErr = createLock(dir, opts.Producer.Version)
+	if err := s.start(); err != nil {
+		return nil, errors.Join(err, s.lock.release(true))
+	}
+	return s, nil
+}
+
+func (s *Session) start() error {
+	if s.opts.EncryptTo != nil {
+		sk, file, err := vault.NewSessionKey(s.opts.EncryptTo)
 		if err != nil {
-			return nil, fmt.Errorf("session: %w", err)
+			return fmt.Errorf("session: %w", err)
 		}
-		if err := writeNewFile(filepath.Join(dir, SessionKeyFile), file); err != nil {
-			return nil, err
+		if err := writeNewFile(filepath.Join(s.dir, SessionKeyFile), file); err != nil {
+			return err
 		}
 		s.sk = sk
 	}
 	if err := s.openPart(); err != nil {
-		return nil, err
+		return err
 	}
-	w, err := adr.NewWriter(s.out, opts.Signer, s.writerOptions())
+	w, err := adr.NewWriter(s.out, s.opts.Signer, s.writerOptions())
 	if err != nil {
-		return nil, errors.Join(err, s.file.Close())
+		return errors.Join(err, s.file.Close())
 	}
 	s.w = w
-	return s, nil
+	return nil
 }
+
+// LockError is why the session could not take its lock, or nil. A session
+// without a lock is never sealed automatically after a crash.
+func (s *Session) LockError() error { return s.lockErr }
 
 // CheckWritable fails early when out cannot hold sessions.
 func CheckWritable(out string) error {
@@ -308,7 +325,9 @@ func (s *Session) closeFile() error {
 	return nil
 }
 
-// Close seals the chain with reason and closes the current part.
+// Close seals the chain with reason, closes the current part and removes
+// the lock file. If sealing fails, the lock file stays, so the next start
+// seals the session as ended unexpectedly.
 func (s *Session) Close(reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -326,7 +345,8 @@ func (s *Session) Close(reason string) error {
 	if sealErr != nil {
 		sealErr = fmt.Errorf("session: seal: %w", sealErr)
 	}
-	return errors.Join(sealErr, s.closeFile())
+	err := errors.Join(sealErr, s.closeFile())
+	return errors.Join(err, s.lock.release(err == nil))
 }
 
 // PutBlob stores data under its SHA-256 and returns the NOCFort ADR blob

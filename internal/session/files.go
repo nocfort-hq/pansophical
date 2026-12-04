@@ -398,12 +398,18 @@ func (r *Recording) Decrypt(dest string) (problems []adr.Finding, err error) {
 
 // Info summarises one session for `pansophical sessions`.
 type Info struct {
-	Name      string
-	Dir       string
-	Started   time.Time
-	Records   int
-	Parts     int
-	Sealed    bool
+	Name    string
+	Dir     string
+	Started time.Time
+	Records int
+	Parts   int
+	Sealed  bool
+	// EndReason is the closing record's reason, such as completed or
+	// ended_unexpectedly.
+	EndReason string
+	// Abandoned: the writer died before sealing (an unheld lock file), and
+	// no sealer has closed the chain yet.
+	Abandoned bool
 	Command   string
 	ExitCode  *int64
 	Encrypted bool
@@ -439,6 +445,7 @@ func describe(dir string, priv *vault.PrivateKey) Info {
 		info.Started = t
 	}
 	_, info.Encrypted, _ = IsEncrypted(dir)
+	info.Abandoned = abandoned(dir)
 	r, err := Open(dir, priv)
 	if err != nil {
 		info.Locked = errors.Is(err, ErrNeedKey) || errors.Is(err, vault.ErrWrongKey)
@@ -455,6 +462,12 @@ func describe(dir string, priv *vault.PrivateKey) Info {
 		switch rec.Type {
 		case adr.TypeChainEnd:
 			info.Sealed = true
+			var b struct {
+				Reason string `json:"reason"`
+			}
+			if json.Unmarshal(rec.Body, &b) == nil {
+				info.EndReason = b.Reason
+			}
 		case "pansophical.process_start":
 			var b struct {
 				Command []string `json:"command"`

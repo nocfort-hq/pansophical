@@ -36,6 +36,7 @@ Recordings are signed with two signatures (Ed25519 and the post-quantum ML-DSA-8
 | `pansophical doctor -- <command>` | Tells you whether your app can be recorded as is, and what one setting to change if not |
 | `pansophical proxy` / `pansophical env` | Runs the model proxy on its own for sidecars and long-running services |
 | `pansophical sessions` | Lists and prunes local recordings |
+| `pansophical seal <session>` | Closes a recording whose writer was killed or crashed; `record`, `proxy` and `mcp` do this on their own when they next start |
 
 ## What it will never do
 

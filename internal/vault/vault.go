@@ -248,7 +248,8 @@ func SessionKeyID(file []byte) (string, error) {
 	return string(rest[1 : 1+int(rest[0])]), nil
 }
 
-// OpenSessionKey decrypts a session.key.enc file for reading.
+// OpenSessionKey decrypts a session.key.enc file for reading, and for
+// writing further parts.
 func OpenSessionKey(file []byte, priv *PrivateKey) (*SessionKey, error) {
 	keyID, err := SessionKeyID(file)
 	if err != nil {
@@ -261,7 +262,9 @@ func OpenSessionKey(file []byte, priv *PrivateKey) (*SessionKey, error) {
 	if len(rest) < nonceSize {
 		return nil, errors.New("session key file is cut short")
 	}
-	s := &SessionKey{priv: priv, keyID: keyID}
+	// The public half lets a sealer append a part to a crashed session
+	// (decision note 0010).
+	s := &SessionKey{priv: priv, pub: priv.Public(), keyID: keyID}
 	copy(s.nonce[:], rest[:nonceSize])
 	naming, err := hpke.Open(priv.k, kdf(), aead(), s.info(sessionMagic, ""), rest[nonceSize:])
 	if err != nil || len(naming) != namingKeySize {

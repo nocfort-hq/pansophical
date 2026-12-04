@@ -80,11 +80,12 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 	rec := mcp.NewRecorder(sess, 0, nil)
 	var code int
 	if upstream != nil {
-		code = mcpHTTP(upstream, f.listen, sess, rec, stdout, stderr)
+		code = mcpHTTP(upstream, f.listen, sess.Session, rec, stdout, stderr)
 	} else {
-		code = mcpStdio(f.cmd, sess, rec, stderr)
+		code = mcpStdio(f.cmd, sess.Session, rec, stderr)
 	}
 	autoReport(sess.Dir(), f.encrypt.noReport, stderr)
+	sess.waitSealing()
 	return code
 }
 

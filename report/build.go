@@ -140,6 +140,9 @@ func (b *builder) verify() {
 	case !rep.Sealed:
 		v.Class = clsWarn
 		v.Headline = "Intact so far, but the recording has no closing record (it ended unexpectedly or is still running)."
+	case rep.EndReason == adr.EndEndedUnexpectedly:
+		v.Class = clsWarn
+		v.Headline = "Intact, but the recording ended unexpectedly: Pansophical was stopped or crashed, and the recording was closed later."
 	case len(rep.Warnings) > 0 || len(rep.Gaps) > 0:
 		v.Class = clsWarn
 		v.Headline = "Intact, with warnings."
@@ -153,7 +156,11 @@ func (b *builder) verify() {
 	if len(rep.Signers) > 0 {
 		v.Lines = append(v.Lines, "Signed by "+strings.Join(rep.Signers, ", "))
 	}
-	if rep.EndReason != "" {
+	switch rep.EndReason {
+	case "":
+	case adr.EndEndedUnexpectedly:
+		v.Lines = append(v.Lines, "Ended unexpectedly; closed when Pansophical next started, or with pansophical seal")
+	default:
 		v.Lines = append(v.Lines, "Ended: "+rep.EndReason)
 	}
 	for _, f := range rep.Problems {
@@ -573,6 +580,13 @@ func (b *builder) describe(r adr.Record, m map[string]any) (title, class, status
 		if c != 0 {
 			class = clsWarn
 		}
+	case "pansophical.recovered":
+		n, _ := num(m, "last_seq")
+		title = fmt.Sprintf("closed after a crash; the last complete record was %d", n)
+		if t, _ := num(m, "torn_bytes"); t > 0 {
+			title += fmt.Sprintf(", followed by %d bytes of an unfinished record", t)
+		}
+		class, status = clsWarn, "ended unexpectedly"
 	case "adr.gap":
 		d, _ := num(m, "dropped")
 		title = fmt.Sprintf("%d event(s) not recorded: %s", d, str(m, "reason"))

@@ -293,6 +293,22 @@ func TestVerificationProblemsComeFirst(t *testing.T) {
 	}
 }
 
+func TestEndedUnexpectedly(t *testing.T) {
+	in := sample()
+	n := len(in.Records)
+	in.Records[n-1] = rec(12, "pansophical.recovered", map[string]any{"last_seq": 11, "torn_bytes": 40, "found": "2026-12-04T10:00:00Z", "sealer_version": "test"})
+	in.Records = append(in.Records, rec(13, "adr.chain.end", map[string]any{"records": 14, "reason": adr.EndEndedUnexpectedly}))
+	in.Verify.EndReason = adr.EndEndedUnexpectedly
+	for _, mode := range []Mode{Full, Summary} {
+		out := render(t, in, mode)
+		for _, want := range []string{"the recording ended unexpectedly", "Recording recovered", "the last complete record was 11, followed by 40 bytes"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("mode %v: %q missing", mode, want)
+			}
+		}
+	}
+}
+
 func TestBodyLimits(t *testing.T) {
 	in := sample()
 	big := bytes.Repeat([]byte("x"), 5000)

@@ -223,6 +223,9 @@ func sessions(args []string, stdout, stderr io.Writer) int {
 		}
 		if in.Sealed {
 			sealed = "yes"
+			if in.EndReason == adr.EndEndedUnexpectedly {
+				sealed = "yes (ended unexpectedly)"
+			}
 		}
 		cmd := in.Command
 		switch {
@@ -231,6 +234,9 @@ func sessions(args []string, stdout, stderr io.Writer) int {
 			sealed = "?"
 		case in.Problem != "":
 			cmd = "(" + in.Problem + ")"
+		}
+		if in.Abandoned {
+			sealed = "ended unexpectedly (not sealed)"
 		}
 		if len(cmd) > 60 {
 			cmd = cmd[:57] + "..."

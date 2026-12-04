@@ -389,8 +389,11 @@ func TestBlobs(t *testing.T) {
 
 func TestSessionKeyDirection(t *testing.T) {
 	w, r := session(t, testKey(t))
-	if _, err := NewPartWriter(&memFile{failAfter: -1}, r, "p"); err == nil {
-		t.Error("reading session key wrote a part")
+	// A key opened with the private key can also add parts, which a sealer
+	// needs (decision note 0010).
+	added, _ := writePart(t, r, "q", "y")
+	if got, err := DecryptPart(added, r, "q"); err != nil || string(got) != "y" {
+		t.Errorf("part added with the reading key: %q %v", got, err)
 	}
 	data, _ := writePart(t, w, "p", "x")
 	if _, err := DecryptPart(data, w, "p"); err == nil {
