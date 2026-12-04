@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,9 @@ const (
 	TypeModelCall     = "pansophical.model_call"
 	TypeToolRequested = "pansophical.tool_requested"
 	TypeToolResult    = "pansophical.tool_result"
+	// TypeRefused is a call not forwarded because recording was broken and
+	// --require-record was set (decision note 0010).
+	TypeRefused = "pansophical.refused"
 )
 
 // DefaultQueueSize is how many exchanges can wait for the recorder.
@@ -88,10 +92,11 @@ type Health struct {
 
 // job is one queued item: a proxied exchange or a span batch.
 type job struct {
-	ex    *proxy.Exchange
-	spans *otel.Batch
-	gap   *lostCopies
-	size  int64
+	ex      *proxy.Exchange
+	refused *proxy.Exchange
+	spans   *otel.Batch
+	gap     *lostCopies
+	size    int64
 }
 
 // lostCopies is a gap reported from outside, such as a forwarder restart.
@@ -155,6 +160,13 @@ func New(store Store, opts Options) *Recorder {
 // Submit queues an exchange without blocking. It is a proxy.Sink.
 func (r *Recorder) Submit(ex *proxy.Exchange) {
 	r.enqueue(job{ex: ex, size: int64(len(ex.ReqBody) + len(ex.RespBody))}, ex.Start, 1)
+}
+
+// Refused records a call that was not forwarded because recording was
+// broken (--require-record). It never blocks; if the queue is full the
+// refusal is counted in the next gap.
+func (r *Recorder) Refused(ex *proxy.Exchange) {
+	r.enqueue(job{refused: ex}, ex.Start, 1)
 }
 
 // Lost records that n model calls from start on could not be copied, for
@@ -228,6 +240,8 @@ func (r *Recorder) run() {
 			})
 		case j.ex != nil:
 			r.handleSafely(j.ex.Start, 1, func() error { return r.handle(j.ex) })
+		case j.refused != nil:
+			r.handleSafely(j.refused.Start, 1, func() error { return r.writeRefused(j.refused) })
 		default:
 			r.handleSafely(j.spans.Received, int64(j.spans.Spans), func() error { return r.handleSpans(j.spans) })
 		}
@@ -319,6 +333,25 @@ func (r *Recorder) writeFailGap() {
 	}
 	r.failed = 0
 	r.failing.Store(false)
+}
+
+func (r *Recorder) writeRefused(ex *proxy.Exchange) error {
+	host := ""
+	if u, err := url.Parse(ex.Upstream); err == nil {
+		host = u.Host
+	}
+	path, _, _ := strings.Cut(ex.Path, "?")
+	_, err := r.store.Append(adr.Event{
+		Type:     TypeRefused,
+		Actor:    r.actor(),
+		Action:   &adr.Action{Kind: "model_call", Target: host},
+		Decision: &adr.Decision{Outcome: "error", Reason: "require_record: recording unavailable"},
+		Body: map[string]any{
+			"time": ex.Start.UTC().Format(time.RFC3339Nano), "provider": ex.Provider, "method": ex.Method,
+			"host": host, "path": truncate(clean(path), 300), "reason": "recording unavailable (--require-record)",
+		},
+	})
+	return err //nolint:wrapcheck // session errors are already prefixed
 }
 
 func (r *Recorder) actor() *adr.Actor {

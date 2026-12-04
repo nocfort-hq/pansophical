@@ -47,7 +47,15 @@ type Options struct {
 	// Rebind makes children bind the ports themselves instead of
 	// inheriting the sockets. Always true on Windows.
 	Rebind bool
+	// Healthy reports whether recording works; with Config.RequireRecord
+	// its changes are passed to the child, which then refuses new calls.
+	Healthy func() bool
+	// Refused receives calls the child refused.
+	Refused proxy.Sink
 }
+
+// healthPoll is how often Healthy is checked for changes.
+const healthPoll = 50 * time.Millisecond
 
 // Supervisor runs the forwarder child and restarts it when it dies.
 type Supervisor struct {
@@ -264,7 +272,35 @@ func (s *Supervisor) spawn() (*child, error) {
 		_ = cmd.Process.Kill()
 		return nil, fmt.Errorf("configure forwarder: %w", err)
 	}
+	if cfg.RequireRecord && s.opts.Healthy != nil {
+		go s.passHealth(c)
+	}
 	return c, nil
+}
+
+// passHealth tells the child, on its stdin, whenever recording breaks or
+// works again, until the child exits.
+func (s *Supervisor) passHealth(c *child) {
+	tick := time.NewTicker(healthPoll)
+	defer tick.Stop()
+	ok := true
+	for {
+		if now := s.opts.Healthy(); now != ok {
+			ok = now
+			msg := ControlUp
+			if !ok {
+				msg = ControlDown
+			}
+			if _, err := io.WriteString(c.stdin, msg+"\n"); err != nil {
+				return // the child is stopping or gone
+			}
+		}
+		select {
+		case <-tick.C:
+		case <-c.exited:
+			return
+		}
+	}
 }
 
 // read turns the child's frames into exchanges and gaps. When the child
@@ -291,6 +327,9 @@ func (s *Supervisor) read(c *child, r io.ReadCloser, started time.Time) {
 		}
 		if f.Ex != nil {
 			s.opts.Sink(f.Ex)
+		}
+		if f.Refused != nil && s.opts.Refused != nil {
+			s.opts.Refused(f.Refused)
 		}
 	}
 	_, _ = io.Copy(io.Discard, r)

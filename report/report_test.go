@@ -412,3 +412,14 @@ func BenchmarkRender10k(b *testing.B) {
 		}
 	}
 }
+
+func TestRefusedCall(t *testing.T) {
+	in := sample()
+	in.Records[10] = rec(10, "pansophical.refused", map[string]any{"method": "POST", "host": "api.example.test", "path": "/chat/completions", "reason": "recording unavailable (--require-record)"})
+	for _, mode := range []Mode{Full, Summary} {
+		out := render(t, in, mode)
+		if !strings.Contains(out, "Call refused (--require-record)") || !strings.Contains(out, "POST /chat/completions") {
+			t.Errorf("mode %v: refused call not shown", mode)
+		}
+	}
+}

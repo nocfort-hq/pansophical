@@ -55,7 +55,11 @@ type recordFlags struct {
 type sessionFlags struct {
 	out, key, rotate, rotateSize, keep string
 	encrypt                            encryptFlags
+	requireRecord                      bool
 }
+
+// requireRecordHelp is the --require-record help text (decision note 0010).
+const requireRecordHelp = "refuse new calls (HTTP 503, or a JSON-RPC error for MCP) while recording is known to be broken, instead of forwarding them unrecorded; a call already forwarded cannot be taken back if its copy is lost later (that is still a gap)"
 
 // encryptFlags choose how recordings are encrypted (decision note 0008).
 type encryptFlags struct {
@@ -119,6 +123,7 @@ func (s *sessionFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&s.rotateSize, "rotate-size", "", "start a new part at this size, for example 100MB")
 	fs.StringVar(&s.keep, "keep", "", "first delete recordings older than this, for example 14d")
 	s.encrypt.register(fs)
+	fs.BoolVar(&s.requireRecord, "require-record", false, requireRecordHelp)
 }
 
 // openRecording checks the options, prunes old recordings if asked,
@@ -227,7 +232,7 @@ func record(args []string, stderr io.Writer) int {
 	if !f.noOTel {
 		spanSink = rec.SubmitSpans
 	}
-	px, err := startProxies(ups, rec, spanSink, stderr)
+	px, err := startProxies(ups, rec, spanSink, f.requireRecord, stderr)
 	if err != nil {
 		rec.Close()
 		errorf(stderr, "record: %v", errors.Join(err, sess.Close("error")))
@@ -353,6 +358,8 @@ type proxies struct {
 	servers  []*http.Server
 	receiver *otel.Receiver // nil with --no-otel
 	session  string         // this recording's name, for MCP proxies the agent starts
+	// requireRecord: calls are refused while recording is broken.
+	requireRecord bool
 }
 
 func (p *proxies) otlpEndpoint() string { return "http://" + p.otlp.Addr().String() }
@@ -390,12 +397,12 @@ var forwarderCommand = func() ([]string, error) {
 	return []string{exe, "forward"}, nil
 }
 
-func startProxies(u upstreams, rec *recorder.Recorder, spans otel.Sink, stderr io.Writer) (*proxies, error) {
+func startProxies(u upstreams, rec *recorder.Recorder, spans otel.Sink, requireRecord bool, stderr io.Writer) (*proxies, error) {
 	var secret [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
 		return nil, fmt.Errorf("proxy secret: %w", err)
 	}
-	p := &proxies{secret: hex.EncodeToString(secret[:])}
+	p := &proxies{secret: hex.EncodeToString(secret[:]), requireRecord: requireRecord}
 	command, err := forwarderCommand()
 	if err != nil {
 		return nil, err
@@ -404,10 +411,13 @@ func startProxies(u upstreams, rec *recorder.Recorder, spans otel.Sink, stderr i
 		Command: command,
 		Config: forwarder.Config{
 			Secret: p.secret, OpenAI: u.openAI.String(), Anthropic: u.anthropic.String(), Ollama: u.ollama.String(),
+			RequireRecord: requireRecord,
 		},
-		Sink: rec.Submit,
-		Lost: rec.Lost,
-		Warn: func(format string, a ...any) { errorf(stderr, "warning: "+format, a...) },
+		Sink:    rec.Submit,
+		Lost:    rec.Lost,
+		Healthy: func() bool { return !rec.Health().Degraded },
+		Refused: rec.Refused,
+		Warn:    func(format string, a ...any) { errorf(stderr, "warning: "+format, a...) },
 	})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // prefixed
@@ -478,12 +488,13 @@ func runChild(argv []string, p *proxies, u upstreams, sess *session.Session, act
 		Action:   &adr.Action{Kind: "process", Name: actor.ID},
 		Decision: &adr.Decision{Outcome: "observed"},
 		Body: map[string]any{
-			"command":       scrub.Args(argv),
-			"encryption":    encryptionInfo(sess),
-			"pid":           pid,
-			"os":            runtime.GOOS + "/" + runtime.GOARCH,
-			"otlp":          otlpInfo(p),
-			"forwarder_pid": int64(p.sup.PID()),
+			"command":        scrub.Args(argv),
+			"encryption":     encryptionInfo(sess),
+			"require_record": p.requireRecord,
+			"pid":            pid,
+			"os":             runtime.GOOS + "/" + runtime.GOARCH,
+			"otlp":           otlpInfo(p),
+			"forwarder_pid":  int64(p.sup.PID()),
 			"proxy": map[string]string{
 				"openai":    strings.Replace(p.openAIBase(), p.secret, "[secret]", 1),
 				"anthropic": strings.Replace(p.anthropicBase(), p.secret, "[secret]", 1),

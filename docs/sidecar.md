@@ -13,7 +13,8 @@ pansophical proxy --upstream https://api.openai.com/v1 --rotate 1h --keep 14d
 - Set `--rotate` for long-running services, so each recording part stays a manageable size, and `--keep` to delete old recordings.
 - Write recordings to a mounted volume (`--out` or `PANSOPHICAL_OUT`), or they vanish with the container.
 - Recordings are encrypted. Give the sidecar only the recording public key (`--encrypt-to` or `PANSOPHICAL_ENCRYPT_TO`), so decryption happens only where you keep the private key. See [keys.md](keys.md).
-- `GET /healthz` answers 200 while the proxy runs. Its `recording` field says `degraded` if records are being lost, for example on a full disk; the proxy keeps forwarding either way.
+- `GET /healthz` answers 200 while the proxy runs. Its `recording` field says `degraded` if records are being lost, for example on a full disk; by default the proxy keeps forwarding either way.
+- `--require-record` (off by default) is for teams whose rules say "no recording, no agent". While recording is known to be broken, new calls get HTTP 503 with `Retry-After: 1` and a JSON error naming Pansophical, instead of going out unrecorded, and each refusal is recorded as `pansophical.refused` when the recording can take it. It cannot take back a call that was already forwarded if its copy is lost afterwards: that is still a gap. `record` and `mcp` take the same flag (MCP clients get a JSON-RPC error).
 - SIGTERM stops it: requests in flight get up to 25 seconds, then the recording is sealed.
 - Add `--otlp 127.0.0.1:4318` to also receive OpenTelemetry traces.
 - `pansophical env http://127.0.0.1:7080` prints the variables for the agent; `--format dotenv` writes a compose `env_file`, `--format powershell` a PowerShell script.

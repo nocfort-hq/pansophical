@@ -342,7 +342,7 @@ func TestChildEnvNoOTelLeavesSettingsAlone(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://mine:4317")
 	sess, _ := testSession(t)
 	rec := recorder.New(sess, recorder.Options{})
-	p, err := startProxies(upstreams{openAI: mustURL(t, "http://a"), anthropic: mustURL(t, "http://b"), ollama: mustURL(t, "http://c:1")}, rec, nil, io.Discard)
+	p, err := startProxies(upstreams{openAI: mustURL(t, "http://a"), anthropic: mustURL(t, "http://b"), ollama: mustURL(t, "http://c:1")}, rec, nil, false, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

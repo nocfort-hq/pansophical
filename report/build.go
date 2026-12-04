@@ -580,6 +580,9 @@ func (b *builder) describe(r adr.Record, m map[string]any) (title, class, status
 		if c != 0 {
 			class = clsWarn
 		}
+	case "pansophical.refused":
+		title = strings.TrimSpace(str(m, "method") + " " + nonEmpty(str(m, "path"), str(m, "host")))
+		class, status = clsErr, "refused"
 	case "pansophical.recovered":
 		n, _ := num(m, "last_seq")
 		title = fmt.Sprintf("closed after a crash; the last complete record was %d", n)
