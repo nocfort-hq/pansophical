@@ -175,9 +175,9 @@ func TestListAndPrune(t *testing.T) {
 			_, _ = s.Append(adr.Event{Type: "pansophical.process_exit", Body: map[string]int64{"exit_code": 3}})
 			_ = s.Close("completed")
 		} else {
-			// Leave it unsealed, as after a crash, but release the file
-			// (Windows cannot delete open files).
-			_ = s.file.Close()
+			// Leave it unsealed, as after a crash: release the file and
+			// the lock (Windows cannot delete open files).
+			crash(t, s, nil)
 		}
 		return filepath.Base(s.Dir())
 	}
@@ -192,10 +192,10 @@ func TestListAndPrune(t *testing.T) {
 	if err != nil || len(infos) != 2 {
 		t.Fatalf("List = %d, %v", len(infos), err)
 	}
-	if infos[0].Name != recent || infos[0].Sealed || infos[0].ExitCode != nil {
+	if infos[0].Name != recent || infos[0].Sealed || !infos[0].Abandoned || infos[0].ExitCode != nil {
 		t.Errorf("recent = %+v", infos[0])
 	}
-	if infos[1].Name != old || !infos[1].Sealed || infos[1].ExitCode == nil || *infos[1].ExitCode != 3 || infos[1].Command != "python agent.py" {
+	if infos[1].Name != old || !infos[1].Sealed || infos[1].ExitCode == nil || *infos[1].ExitCode != 3 || infos[1].Command != "python agent.py" || infos[1].EndReason != "completed" {
 		t.Errorf("old = %+v", infos[1])
 	}
 

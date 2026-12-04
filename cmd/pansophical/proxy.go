@@ -169,7 +169,7 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			"otlp":             nonEmptyStr(hs.otlp, "off"),
 			"identity_headers": idHeaders,
 			"os":               runtime.GOOS + "/" + runtime.GOARCH,
-			"encryption":       encryptionInfo(sess),
+			"encryption":       encryptionInfo(sess.Session),
 		},
 	})
 	if err != nil {
@@ -246,6 +246,7 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err == nil {
 		autoReport(sess.Dir(), f.encrypt.noReport, stderr)
 	}
+	sess.waitSealing()
 	return code
 }
 

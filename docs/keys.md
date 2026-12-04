@@ -68,3 +68,5 @@ The full report of an encrypted recording is made only on request, with the key:
 ## Sidecars
 
 Mount the signing private key and the recording **public** key only. Then the container can write recordings it cannot read. See [sidecar.md](sidecar.md).
+
+If a sidecar is killed (for example by an out-of-memory kill), its recording ends without a closing record. A plain recording is closed automatically the next time Pansophical starts in the same folder. An encrypted one can only be closed where `recording.key` is, because the closing record must link to the last record, which only the key can read. The sidecar prints the command to run instead: `pansophical seal --decrypt-key recording.key SESSION` on the machine that holds the key (decision note 0010).

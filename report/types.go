@@ -60,6 +60,7 @@ var specs = map[string]typeSpec{
 	"pansophical.span_retrieval":   {kind: kindSpan, label: "Retrieval (trace)", source: srcTrace, keep: append([]string{"data_source"}, spanCommon...)},
 	"pansophical.process_start":    {kind: kindProcess, label: "Agent started", source: srcRecord, keep: []string{"command", "encryption", "pid", "os", "otlp", "forwarder_pid", "proxy", "upstreams"}},
 	"pansophical.process_exit":     {kind: kindProcess, label: "Agent exited", source: srcRecord, keep: []string{"exit_code", "duration_ms"}},
+	"pansophical.recovered":        {kind: kindProcess, label: "Recording recovered", source: srcRecord, keep: []string{"last_seq", "torn_bytes", "found", "sealer_version"}},
 	"adr.gap":                      {kind: kindGap, label: "Gap in the recording", source: srcRecord, keep: []string{"start", "end", "dropped", "reason"}},
 	"adr.chain.start":              {kind: kindChain, label: "Recording started", source: srcRecord, keep: []string{"keys"}},
 	"adr.chain.part":               {kind: kindChain, label: "New part", source: srcRecord, keep: []string{"part", "keys"}},

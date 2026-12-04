@@ -10,6 +10,7 @@
 //	pansophical report [--redact] SESSION      write the HTML report of a recording
 //	pansophical sessions [--out DIR]           list recordings
 //	pansophical sessions prune --older-than DUR
+//	pansophical seal SESSION                   close a recording that ended unexpectedly
 //
 // The doctor command arrives in a later pull request, with its own
 // design note in docs/decisions.
@@ -54,6 +55,9 @@ const usage = `usage:
                                      write a recording's HTML report; --redact makes a copy to share
   pansophical sessions [--out DIR] [--decrypt-key FILE]
                                      list recordings, newest first
+  pansophical seal [--out DIR] [--key FILE] [--decrypt-key FILE] [--force] [--no-report] SESSION
+                                     close a recording that ended unexpectedly (killed or crashed);
+                                     record, proxy and mcp do this on their own when they start
   pansophical decrypt [--decrypt-key FILE] [--out DIR] --to DIR SESSION
                                      write a plain copy of an encrypted recording
   pansophical keygen --recording [--dir DIR]
@@ -90,6 +94,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return reportCommand(args[1:], stdout, stderr)
 	case "sessions":
 		return sessions(args[1:], stdout, stderr)
+	case "seal":
+		return sealCommand(args[1:], stdout, stderr)
 	case "decrypt":
 		return decryptCommand(args[1:], stdout, stderr)
 	case "keygen":

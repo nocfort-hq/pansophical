@@ -121,9 +121,11 @@ func (s *sessionFlags) register(fs *flag.FlagSet) {
 	s.encrypt.register(fs)
 }
 
-// openRecording checks the options, prunes old recordings if asked and
-// creates the session. Errors are ready to print after the command name.
-func openRecording(s sessionFlags, stderr io.Writer) (*session.Session, error) {
+// openRecording checks the options, prunes old recordings if asked,
+// creates the session and starts sealing, in the background, sessions that
+// an earlier crashed run left in the same folder. Errors are ready to print
+// after the command name.
+func openRecording(s sessionFlags, stderr io.Writer) (*recording, error) {
 	rotateEvery, err := parseAge(s.rotate)
 	if err != nil {
 		return nil, fmt.Errorf("--rotate: %w", err)
@@ -161,7 +163,7 @@ func openRecording(s sessionFlags, stderr io.Writer) (*session.Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	return session.Create(session.Options{ //nolint:wrapcheck // prefixed
+	sess, err := session.Create(session.Options{
 		EncryptTo:   encryptTo,
 		Out:         out,
 		Signer:      signer,
@@ -169,6 +171,13 @@ func openRecording(s sessionFlags, stderr io.Writer) (*session.Session, error) {
 		RotateEvery: rotateEvery,
 		RotateBytes: rotateBytes,
 	})
+	if err != nil {
+		return nil, err //nolint:wrapcheck // prefixed
+	}
+	if err := sess.LockError(); err != nil {
+		errorf(stderr, "warning: %v. This recording works, but if Pansophical is killed it cannot be sealed automatically (use pansophical seal --force)", err)
+	}
+	return &recording{Session: sess, sealing: startSealing(out, signer, s.encrypt.noReport, stderr)}, nil
 }
 
 func parseRecordFlags(args []string, stderr io.Writer) (recordFlags, bool) {
@@ -232,7 +241,7 @@ func record(args []string, stderr io.Writer) int {
 		}
 	}
 
-	code, runErr := runChild(f.cmd, px, ups, sess, &actor)
+	code, runErr := runChild(f.cmd, px, ups, sess.Session, &actor)
 
 	px.shutdown()
 	stats := rec.Close()
@@ -251,6 +260,7 @@ func record(args []string, stderr io.Writer) int {
 	if closeErr == nil {
 		autoReport(sess.Dir(), f.encrypt.noReport, stderr)
 	}
+	sess.waitSealing()
 	return code
 }
 
