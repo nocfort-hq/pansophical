@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -45,39 +46,63 @@ type verifyResult struct {
 	Encrypted   string `json:"encrypted_to,omitzero"`
 }
 
-const decryptKeyHelp = "recording private key, PEM, for encrypted recordings (default $PANSOPHICAL_DECRYPT_KEY or ~/.pansophical/keys/recording.key if present)"
+const decryptKeyHelp = "recording private key, PEM, for encrypted recordings; repeat for rotated keys (default $PANSOPHICAL_DECRYPT_KEY, a list, or ~/.pansophical/keys/recording.key and recording-*.key if present)"
 
-// decryptionKey loads the recording private key: path, else
-// $PANSOPHICAL_DECRYPT_KEY, else the default file if it exists. It returns
-// nil when none is set up.
-func decryptionKey(path string) (*vault.PrivateKey, error) {
-	if path == "" {
-		path = os.Getenv("PANSOPHICAL_DECRYPT_KEY")
+// decryptionKeys loads the recording private keys: the paths given, else
+// $PANSOPHICAL_DECRYPT_KEY (a list, separated like PATH), else
+// recording.key and the rotated recording-<id>.key files in the keys
+// folder, if any (decision note 0012, G4). It returns none when none is
+// set up.
+func decryptionKeys(paths []string) ([]*vault.PrivateKey, error) {
+	if len(paths) == 0 {
+		for p := range strings.SplitSeq(os.Getenv("PANSOPHICAL_DECRYPT_KEY"), string(os.PathListSeparator)) {
+			if p = strings.TrimSpace(p); p != "" {
+				paths = append(paths, p)
+			}
+		}
 	}
-	if path == "" {
+	if len(paths) == 0 {
 		priv, _, err := session.DefaultRecordingKeyPaths()
 		if err != nil {
 			return nil, nil //nolint:nilerr // no home folder: no default key
 		}
-		if _, err := os.Stat(priv); err != nil {
-			return nil, nil //nolint:nilerr // no default key
+		if _, err := os.Stat(priv); err == nil {
+			paths = append(paths, priv)
 		}
-		path = priv
+		rotated, _ := filepath.Glob(filepath.Join(filepath.Dir(priv), "recording-*.key"))
+		slices.Sort(rotated)
+		paths = append(paths, rotated...)
 	}
-	k, err := vault.ReadPrivateKeyFile(path)
+	var keys []*vault.PrivateKey
+	for _, p := range paths {
+		k, err := vault.ReadPrivateKeyFile(p)
+		if err != nil {
+			return nil, fmt.Errorf("recording key: %w", err)
+		}
+		keys = append(keys, k)
+	}
+	return keys, nil
+}
+
+// decryptionKeyFor returns the key for the recording in dir: the one it
+// names, else the first key found (opening then names the key needed),
+// else nil.
+func decryptionKeyFor(paths []string, dir string) (*vault.PrivateKey, error) {
+	keys, err := decryptionKeys(paths)
 	if err != nil {
-		return nil, fmt.Errorf("recording key: %w", err)
+		return nil, err
 	}
-	return k, nil
+	id, _, _ := session.IsEncrypted(dir)
+	return vault.Pick(keys, id), nil
 }
 
 // openForReading opens a recording, decrypting it if it is encrypted.
-func openForReading(dir, keyPath string) (*session.Recording, error) {
+func openForReading(dir string, keyPaths []string) (*session.Recording, error) {
 	var priv *vault.PrivateKey
 	if _, enc, err := session.IsEncrypted(dir); err != nil {
 		return nil, err //nolint:wrapcheck // descriptive
 	} else if enc {
-		if priv, err = decryptionKey(keyPath); err != nil {
+		if priv, err = decryptionKeyFor(keyPaths, dir); err != nil {
 			return nil, err
 		}
 	}
@@ -88,7 +113,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	keyPath := fs.String("key", "", "trusted public key, PEM (default ~/.pansophical/keys/default.pub)")
-	decryptKey := fs.String("decrypt-key", "", decryptKeyHelp)
+	var decryptKey listFlag
+	fs.Var(&decryptKey, "decrypt-key", decryptKeyHelp)
 	out := fs.String("out", "", "folder for recordings, used when SESSION is a name")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	if err := fs.Parse(args); err != nil {
@@ -103,7 +129,7 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		errorf(stderr, "verify: %v", err)
 		return exitUsage
 	}
-	rec, err := openForReading(dir, *decryptKey)
+	rec, err := openForReading(dir, decryptKey)
 	if err != nil {
 		errorf(stderr, "verify: %v", err)
 		return exitUsage
@@ -188,7 +214,8 @@ func sessions(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	out := fs.String("out", "", "folder for recordings (default $PANSOPHICAL_OUT or ~/.pansophical/sessions)")
-	decryptKey := fs.String("decrypt-key", "", decryptKeyHelp)
+	var decryptKey listFlag
+	fs.Var(&decryptKey, "decrypt-key", decryptKeyHelp)
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return exitUsage
 	}
@@ -197,12 +224,12 @@ func sessions(args []string, stdout, stderr io.Writer) int {
 		errorf(stderr, "sessions: %v", err)
 		return exitUsage
 	}
-	priv, err := decryptionKey(*decryptKey)
+	keys, err := decryptionKeys(decryptKey)
 	if err != nil {
 		errorf(stderr, "sessions: %v", err)
 		return exitUsage
 	}
-	infos, err := session.List(dir, priv)
+	infos, err := session.List(dir, keys...)
 	if err != nil {
 		errorf(stderr, "sessions: %v", err)
 		return exitUsage
@@ -298,7 +325,8 @@ func decryptCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("decrypt", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	to := fs.String("to", "", "new folder for the plain copy (required)")
-	decryptKey := fs.String("decrypt-key", "", decryptKeyHelp)
+	var decryptKey listFlag
+	fs.Var(&decryptKey, "decrypt-key", decryptKeyHelp)
 	out := fs.String("out", "", "folder for recordings, used when SESSION is a name")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
@@ -312,7 +340,7 @@ func decryptCommand(args []string, stdout, stderr io.Writer) int {
 		errorf(stderr, "decrypt: %v", err)
 		return exitUsage
 	}
-	rec, err := openForReading(dir, *decryptKey)
+	rec, err := openForReading(dir, decryptKey)
 	if err != nil {
 		errorf(stderr, "decrypt: %v", err)
 		return exitUsage

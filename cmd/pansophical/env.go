@@ -10,9 +10,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -72,12 +74,13 @@ func proxyVars(urls []string, provider, otlp string) ([][2]string, error) {
 		}
 		base := strings.TrimRight(u.String(), "/")
 		p, otlpURL := provider, otlp
+		var routes map[string]string
 		if p == "" {
 			h, err := fetchHealth(base)
 			if err != nil {
 				return nil, err
 			}
-			p = h.Provider
+			p, routes = h.Provider, h.Routes
 			if h.OTLP != "" {
 				_, port, err := net.SplitHostPort(h.OTLP)
 				if n, perr := strconv.Atoi(port); err != nil || perr != nil || n <= 0 || n > 65535 {
@@ -86,15 +89,24 @@ func proxyVars(urls []string, provider, otlp string) ([][2]string, error) {
 				otlpURL = "http://" + net.JoinHostPort(u.Hostname(), port)
 			}
 		}
-		name, ok := providerVar[p]
-		if !ok {
-			return nil, fmt.Errorf("%s: unknown provider %q", base, scrub.String(p))
+		targets := [][2]string{{p, base}}
+		if len(routes) > 0 {
+			targets = nil
+			for _, rn := range slices.Sorted(maps.Keys(routes)) {
+				targets = append(targets, [2]string{routes[rn], base + "/" + rn})
+			}
 		}
-		if seen[name] {
-			return nil, fmt.Errorf("two proxies for %s; an agent can use one per provider", p)
+		for _, t := range targets {
+			name, ok := providerVar[t[0]]
+			if !ok {
+				return nil, fmt.Errorf("%s: unknown provider %q", base, scrub.String(t[0]))
+			}
+			if seen[name] {
+				return nil, fmt.Errorf("two proxies for %s; an agent can use one per provider", t[0])
+			}
+			seen[name] = true
+			vars = append(vars, [2]string{name, envValue(t[0], t[1])})
 		}
-		seen[name] = true
-		vars = append(vars, [2]string{name, envValue(p, base)})
 		if otlpURL != "" {
 			if seen["otlp"] {
 				return nil, errors.New("two proxies receive OpenTelemetry traces; an agent sends them to one")

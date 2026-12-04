@@ -227,6 +227,9 @@ func doctorChecks(out string) ([]doctorCheck, upstreams, bool) {
 			} else {
 				add("session lock", "ok", "crashed recordings in %s can be sealed automatically", out)
 			}
+			if typ, gone := session.Ephemeral(out); gone {
+				add("recordings storage", "warn", "%s is on the container's own disk (%s): recordings there are lost when it stops; mount a volume (record, proxy and mcp take --require-durable-out to refuse this)", out, typ)
+			}
 		}
 	}
 	checks = append(checks, keyChecks()...)

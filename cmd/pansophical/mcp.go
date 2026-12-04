@@ -40,6 +40,8 @@ type mcpFlags struct {
 	out, key, httpURL, listen string
 	encrypt                   encryptFlags
 	requireRecord             bool
+	requireDurable            bool
+	queueSize                 int
 	cmd                       []string
 }
 
@@ -55,6 +57,8 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&f.listen, "listen", "127.0.0.1:0", "local address for the HTTP proxy (loopback only)")
 	f.encrypt.register(fs)
 	fs.BoolVar(&f.requireRecord, "require-record", false, requireRecordHelp)
+	fs.IntVar(&f.queueSize, "queue-size", 1024, "messages that can wait to be written before copies are dropped and counted as a gap")
+	fs.BoolVar(&f.requireDurable, "require-durable-out", false, requireDurableHelp)
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -76,12 +80,19 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	}
-	sess, err := openRecording(sessionFlags{out: f.out, key: f.key, encrypt: f.encrypt}, stderr)
+	if f.queueSize < 1 || f.queueSize > 1<<20 {
+		errorf(stderr, "mcp: --queue-size %d: use 1 to %d", f.queueSize, 1<<20)
+		return exitUsage
+	}
+	sess, err := openRecording(sessionFlags{
+		out: f.out, key: f.key, encrypt: f.encrypt,
+		requireDurable: f.requireDurable, durableCheck: upstream != nil,
+	}, stderr)
 	if err != nil {
 		errorf(stderr, "mcp: %v", err)
 		return exitUsage
 	}
-	rec := mcp.NewRecorder(sess, 0, nil)
+	rec := mcp.NewRecorder(sess, f.queueSize, nil)
 	var code int
 	if upstream != nil {
 		code = mcpHTTP(upstream, f.listen, sess.Session, rec, f.requireRecord, stdout, stderr)

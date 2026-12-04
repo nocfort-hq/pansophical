@@ -481,3 +481,22 @@ func DecryptPart(data []byte, s *SessionKey, name string) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// Pick returns the key in keys whose ID is id. When none matches it
+// returns the first key given (so opening fails naming the key needed), or
+// nil when there is none. Nil entries are skipped.
+func Pick(keys []*PrivateKey, id string) *PrivateKey {
+	var first *PrivateKey
+	for _, k := range keys {
+		if k == nil {
+			continue
+		}
+		if first == nil {
+			first = k
+		}
+		if id != "" && k.Public().KeyID() == id {
+			return k
+		}
+	}
+	return first
+}

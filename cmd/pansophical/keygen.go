@@ -4,11 +4,13 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/nocfort-hq/pansophical/internal/session"
 	"github.com/nocfort-hq/pansophical/internal/vault"
@@ -21,6 +23,7 @@ func keygenCommand(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	recording := fs.Bool("recording", false, "make a recording (encryption) key pair")
 	dir := fs.String("dir", "", "folder for recording.key and recording.pub (default ~/.pansophical/keys)")
+	rotate := fs.Bool("rotate", false, "replace the recording key: the old pair is kept as recording-<id>.key and .pub, so older recordings stay readable")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -40,6 +43,14 @@ func keygenCommand(args []string, stdout, stderr io.Writer) int {
 		errorf(stderr, "keygen: %v", err)
 		return exitUsage
 	}
+	if *rotate {
+		old, err := retireRecordingKey(privPath, pubPath)
+		if err != nil {
+			errorf(stderr, "keygen: --rotate: %v", err)
+			return exitUsage
+		}
+		_, _ = fmt.Fprintf(stdout, "kept the old recording key as %s (and .pub); older recordings are read with it automatically\n", old)
+	}
 	k, err := vault.Generate()
 	if err == nil {
 		err = vault.WriteKeyPair(privPath, pubPath, k)
@@ -51,4 +62,33 @@ func keygenCommand(args []string, stdout, stderr io.Writer) int {
 	_, err = fmt.Fprintf(stdout, "recording key %s\n  private (decrypts, keep it safe and backed up): %s\n  public (encrypts, safe to copy to recording machines): %s\n",
 		k.Public().KeyID(), privPath, pubPath)
 	return boolCode(err == nil)
+}
+
+// retireRecordingKey renames the current recording key pair to
+// recording-<id>.key and .pub, so `keygen --rotate` can write a new pair
+// while recordings made with the old one stay readable (decision note 0012,
+// G4). It returns the new private key path.
+func retireRecordingKey(privPath, pubPath string) (string, error) {
+	k, err := vault.ReadPrivateKeyFile(privPath)
+	if err != nil {
+		return "", fmt.Errorf("no recording key to rotate: %w", err)
+	}
+	id := k.Public().KeyID()
+	if _, hex, ok := strings.Cut(id, ":"); ok {
+		id = hex
+	}
+	dir := filepath.Dir(privPath)
+	oldPriv, oldPub := filepath.Join(dir, "recording-"+id+".key"), filepath.Join(dir, "recording-"+id+".pub")
+	for _, p := range []string{oldPriv, oldPub} {
+		if _, err := os.Stat(p); err == nil {
+			return "", fmt.Errorf("%s already exists", p)
+		}
+	}
+	if err := os.Rename(privPath, oldPriv); err != nil {
+		return "", fmt.Errorf("keep the old key: %w", err)
+	}
+	if err := os.Rename(pubPath, oldPub); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", errors.Join(fmt.Errorf("keep the old public key: %w", err), os.Rename(oldPriv, privPath))
+	}
+	return oldPriv, nil
 }

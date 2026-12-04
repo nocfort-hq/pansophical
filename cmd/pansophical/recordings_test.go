@@ -20,11 +20,11 @@ import (
 // or nil if none was created.
 func testRecordingKey(t *testing.T) *vault.PrivateKey {
 	t.Helper()
-	priv, err := decryptionKey("")
+	keys, err := decryptionKeys(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return priv
+	return vault.Pick(keys, "")
 }
 
 func listSessions(t *testing.T, out string) []session.Info {

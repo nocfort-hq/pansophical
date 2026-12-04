@@ -38,6 +38,10 @@ type SealOptions struct {
 	// Decrypt opens an encrypted session. Without it, an encrypted session
 	// fails with ErrNeedKey.
 	Decrypt *vault.PrivateKey
+	// Keys are more recording keys to try: each session is opened with
+	// the one it names (rotated keys, decision note 0012). Decrypt, when
+	// set, comes first.
+	Keys []*vault.PrivateKey
 	// Force seals a session that has no lock file.
 	Force bool
 	// Clock defaults to time.Now.
@@ -86,7 +90,8 @@ func Seal(dir string, opts SealOptions) (SealResult, error) {
 }
 
 func seal(dir string, locked bool, opts SealOptions) (SealResult, error) {
-	r, err := Open(dir, opts.Decrypt)
+	keyID, _, _ := IsEncrypted(dir)
+	r, err := Open(dir, vault.Pick(append([]*vault.PrivateKey{opts.Decrypt}, opts.Keys...), keyID))
 	if err != nil {
 		return SealResult{}, err
 	}

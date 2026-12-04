@@ -28,6 +28,10 @@ const (
 type recording struct {
 	*session.Session
 	sealing chan struct{}
+	// queueSize and queueBytes size the recorder's queue (--queue-size,
+	// --queue-memory).
+	queueSize  int
+	queueBytes int64
 }
 
 // waitSealing waits for the background sealing to finish, so its messages
@@ -45,11 +49,11 @@ func startSealing(out string, signer adr.Signer, noReport bool, stderr io.Writer
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		priv, _ := decryptionKey("") // an encrypted session needs the recording key here
+		keys, _ := decryptionKeys(nil) // an encrypted session needs its recording key here
 		opts := session.SealOptions{
 			Signer:   signer,
 			Producer: adr.Producer{Name: "pansophical", Version: version},
-			Decrypt:  priv,
+			Keys:     keys,
 		}
 		session.SealAbandoned(out, opts, sealScanSessions, time.Now().Add(sealScanTime), func(name string, res session.SealResult, err error) {
 			reportSeal(filepath.Join(out, name), res, err, noReport, stderr)
@@ -88,7 +92,8 @@ func sealCommand(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	out := fs.String("out", "", "folder for recordings (default $PANSOPHICAL_OUT or ~/.pansophical/sessions)")
 	key := fs.String("key", "", "private signing key for the closing records, PEM (default ~/.pansophical/keys/default.key)")
-	decryptKey := fs.String("decrypt-key", "", decryptKeyHelp)
+	var decryptKey listFlag
+	fs.Var(&decryptKey, "decrypt-key", decryptKeyHelp)
 	force := fs.Bool("force", false, "seal a session that has no lock file; only when nothing is still writing to it")
 	noReport := fs.Bool("no-report", false, "do not write the report afterwards")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
@@ -110,7 +115,7 @@ func sealCommand(args []string, stdout, stderr io.Writer) int {
 		errorf(stderr, "seal: %v", err)
 		return exitInvalid
 	} else if enc {
-		if priv, err = decryptionKey(*decryptKey); err != nil {
+		if priv, err = decryptionKeyFor(decryptKey, dir); err != nil {
 			errorf(stderr, "seal: %v", err)
 			return exitUsage
 		}

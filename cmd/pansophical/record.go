@@ -57,7 +57,51 @@ type sessionFlags struct {
 	out, key, rotate, rotateSize, keep string
 	encrypt                            encryptFlags
 	requireRecord                      bool
+	queue                              queueFlags
+	// requireDurable refuses an --out that would vanish with the container;
+	// durableCheck (set by the command, not a flag) warns about one
+	// (decision note 0012, G3).
+	requireDurable, durableCheck bool
 }
+
+// queueFlags size the recorder's queue (decision note 0012, G1).
+type queueFlags struct {
+	size   int
+	memory string
+}
+
+func (q *queueFlags) register(fs *flag.FlagSet) {
+	fs.IntVar(&q.size, "queue-size", recorder.DefaultQueueSize, "calls that can wait to be written before copies are dropped and counted as a gap")
+	fs.StringVar(&q.memory, "queue-memory", "512MiB", "memory the waiting copies may use before they are dropped and counted as a gap, for example 1GiB")
+}
+
+// options returns the queue limits, checked.
+func (q queueFlags) options() (int, int64, error) {
+	size := q.size
+	if size == 0 {
+		size = recorder.DefaultQueueSize
+	}
+	if size < 1 || size > 1<<20 {
+		return 0, 0, fmt.Errorf("--queue-size %d: use 1 to %d", q.size, 1<<20)
+	}
+	mem := int64(recorder.DefaultQueueBytes)
+	if q.memory != "" {
+		n, err := parseSize(q.memory)
+		if err != nil {
+			return 0, 0, fmt.Errorf("--queue-memory: %w", err)
+		}
+		if n < 1<<20 {
+			return 0, 0, fmt.Errorf("--queue-memory %s: use at least 1MiB", q.memory)
+		}
+		mem = n
+	}
+	if testHooks.queueSize > 0 {
+		size = testHooks.queueSize
+	}
+	return size, mem, nil
+}
+
+const requireDurableHelp = "refuse to start when --out is on a file system that does not outlive the container (the container's own disk or tmpfs; Linux)"
 
 // requireRecordHelp is the --require-record help text (decision note 0010).
 const requireRecordHelp = "refuse new calls (HTTP 503, or a JSON-RPC error for MCP) while recording is known to be broken, instead of forwarding them unrecorded; a call already forwarded cannot be taken back if its copy is lost later (that is still a gap)"
@@ -125,6 +169,26 @@ func (s *sessionFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&s.keep, "keep", "", "first delete recordings older than this, for example 14d")
 	s.encrypt.register(fs)
 	fs.BoolVar(&s.requireRecord, "require-record", false, requireRecordHelp)
+	s.queue.register(fs)
+	fs.BoolVar(&s.requireDurable, "require-durable-out", false, requireDurableHelp)
+}
+
+// checkDurable warns about, or with require refuses, an out folder whose
+// contents would vanish with the container (decision note 0012, G3).
+func checkDurable(out string, require, warn bool, stderr io.Writer) error {
+	if !require && !warn {
+		return nil
+	}
+	typ, gone := session.Ephemeral(out)
+	if !gone {
+		return nil
+	}
+	msg := fmt.Sprintf("recordings in %s are on the container's own disk (%s) and will be lost when it stops; mount a volume there", out, typ)
+	if require {
+		return errors.New(msg + " (--require-durable-out)")
+	}
+	errorf(stderr, "warning: %s", msg)
+	return nil
 }
 
 // testHooks let the chaos tests stand in for a full or slow disk and a
@@ -160,6 +224,13 @@ func openRecording(s sessionFlags, stderr io.Writer) (*recording, error) {
 	if err := session.CheckWritable(out); err != nil {
 		return nil, err //nolint:wrapcheck // descriptive
 	}
+	queueSize, queueBytes, err := s.queue.options()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDurable(out, s.requireDurable, s.durableCheck, stderr); err != nil {
+		return nil, err
+	}
 	if keep > 0 {
 		removed, err := session.Prune(out, keep, time.Now())
 		if err != nil {
@@ -191,7 +262,7 @@ func openRecording(s sessionFlags, stderr io.Writer) (*recording, error) {
 	if err := sess.LockError(); err != nil {
 		errorf(stderr, "warning: %v. This recording works, but if Pansophical is killed it cannot be sealed automatically (use pansophical seal --force)", err)
 	}
-	return &recording{Session: sess, sealing: startSealing(out, signer, s.encrypt.noReport, stderr)}, nil
+	return &recording{Session: sess, sealing: startSealing(out, signer, s.encrypt.noReport, stderr), queueSize: queueSize, queueBytes: queueBytes}, nil
 }
 
 func parseRecordFlags(args []string, stderr io.Writer) (recordFlags, bool) {
@@ -235,7 +306,7 @@ func record(args []string, stderr io.Writer) int {
 		return exitUsage
 	}
 	actor := adr.Actor{Type: "agent", ID: truncateID(filepath.Base(f.cmd[0]))}
-	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders, QueueSize: testHooks.queueSize})
+	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders, QueueSize: sess.queueSize, QueueBytes: sess.queueBytes})
 
 	var spanSink otel.Sink
 	if !f.noOTel {
@@ -635,7 +706,7 @@ func parseSize(s string) (int64, error) {
 	units := []struct {
 		suffix string
 		mult   int64
-	}{{"GB", 1 << 30}, {"MB", 1 << 20}, {"KB", 1 << 10}, {"G", 1 << 30}, {"M", 1 << 20}, {"K", 1 << 10}, {"B", 1}}
+	}{{"GIB", 1 << 30}, {"MIB", 1 << 20}, {"KIB", 1 << 10}, {"GB", 1 << 30}, {"MB", 1 << 20}, {"KB", 1 << 10}, {"G", 1 << 30}, {"M", 1 << 20}, {"K", 1 << 10}, {"B", 1}}
 	t := strings.ToUpper(strings.TrimSpace(s))
 	mult := int64(1)
 	for _, u := range units {

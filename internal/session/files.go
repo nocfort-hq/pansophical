@@ -418,9 +418,10 @@ type Info struct {
 	Problem string
 }
 
-// List returns the sessions in out, newest first. priv, when given,
-// decrypts encrypted sessions; without it they are listed with times only.
-func List(out string, priv *vault.PrivateKey) ([]Info, error) {
+// List returns the sessions in out, newest first. keys, when given,
+// decrypt encrypted sessions (each session uses the key it names, so keys
+// rotated over time all work); without one they are listed with times only.
+func List(out string, keys ...*vault.PrivateKey) ([]Info, error) {
 	entries, err := os.ReadDir(out)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -433,20 +434,21 @@ func List(out string, priv *vault.PrivateKey) ([]Info, error) {
 		if !e.IsDir() || !sessionNameRe.MatchString(e.Name()) {
 			continue
 		}
-		infos = append(infos, describe(filepath.Join(out, e.Name()), priv))
+		infos = append(infos, describe(filepath.Join(out, e.Name()), keys))
 	}
 	slices.SortFunc(infos, func(a, b Info) int { return strings.Compare(b.Name, a.Name) })
 	return infos, nil
 }
 
-func describe(dir string, priv *vault.PrivateKey) Info {
+func describe(dir string, keys []*vault.PrivateKey) Info {
 	info := Info{Name: filepath.Base(dir), Dir: dir}
 	if t, err := time.Parse("20060102-150405", info.Name[:15]); err == nil {
 		info.Started = t
 	}
-	_, info.Encrypted, _ = IsEncrypted(dir)
+	var keyID string
+	keyID, info.Encrypted, _ = IsEncrypted(dir)
 	info.Abandoned = abandoned(dir)
-	r, err := Open(dir, priv)
+	r, err := Open(dir, vault.Pick(keys, keyID))
 	if err != nil {
 		info.Locked = errors.Is(err, ErrNeedKey) || errors.Is(err, vault.ErrWrongKey)
 		info.Problem = err.Error()

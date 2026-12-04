@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -34,9 +35,30 @@ const drainTimeout = 25 * time.Second
 
 type proxyFlags struct {
 	sessionFlags
-	upstream, provider, listen, otlp, agent string
-	identity                                identityFlag
+	provider, listen, otlp, agent string
+	upstreams                     listFlag
+	identity                      identityFlag
 }
+
+// listFlag is a repeatable string flag.
+type listFlag []string
+
+func (f *listFlag) String() string { return strings.Join(*f, ",") }
+
+func (f *listFlag) Set(v string) error {
+	*f = append(*f, v)
+	return nil
+}
+
+// proxyRoute is one upstream of `pansophical proxy`. Name is empty for the
+// single unnamed upstream, which is served without a path prefix.
+type proxyRoute struct {
+	name, provider string
+	upstream       *url.URL
+}
+
+// routeName matches the NAME= in --upstream NAME=URL (decision note 0012, G2).
+var routeName = regexp.MustCompile(`^([a-z][a-z0-9-]{0,31})=(.+)$`)
 
 // providerVar is the variable that points each provider's SDK at a proxy.
 var providerVar = map[string]string{
@@ -52,12 +74,12 @@ func proxyCommand(args []string, stdout, stderr io.Writer) int {
 	return runProxy(ctx, args, stdout, stderr)
 }
 
-func parseProxyFlags(args []string, stderr io.Writer) (proxyFlags, *url.URL, bool) {
+func parseProxyFlags(args []string, stderr io.Writer) (proxyFlags, []proxyRoute, bool) {
 	var f proxyFlags
 	fs := flag.NewFlagSet("proxy", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&f.upstream, "upstream", "", "provider URL to forward to, for example https://api.openai.com/v1 (required)")
-	fs.StringVar(&f.provider, "provider", "", "how to read the calls: openai, anthropic or ollama (default: from the upstream URL)")
+	fs.Var(&f.upstreams, "upstream", "provider URL to forward to, for example https://api.openai.com/v1 (required); repeat as NAME=URL to serve several providers, each under /NAME")
+	fs.StringVar(&f.provider, "provider", "", "how to read the calls: openai, anthropic or ollama (default: from the upstream URL; one upstream only)")
 	fs.StringVar(&f.listen, "listen", "127.0.0.1:7080", "local address to listen on")
 	fs.StringVar(&f.otlp, "otlp", "", "also receive OpenTelemetry traces at this address, for example 127.0.0.1:4318")
 	fs.StringVar(&f.agent, "agent", "", "name of the agent, written as the actor of each call (default: this machine's or pod's host name)")
@@ -70,23 +92,59 @@ func parseProxyFlags(args []string, stderr io.Writer) (proxyFlags, *url.URL, boo
 		errorf(stderr, "proxy: unexpected argument %q (proxy wraps no command; use record for that)", fs.Arg(0))
 		return f, nil, false
 	}
-	if f.upstream == "" {
-		errorf(stderr, "proxy: --upstream is required, for example --upstream https://api.openai.com/v1")
-		return f, nil, false
-	}
-	u, err := httpURL("--upstream", f.upstream, "")
+	routes, err := proxyRoutes(f.upstreams, f.provider)
 	if err != nil {
 		errorf(stderr, "proxy: %v", err)
 		return f, nil, false
 	}
-	if f.provider == "" {
-		f.provider = inferProvider(u)
+	return f, routes, true
+}
+
+// proxyRoutes checks the --upstream values: one plain URL (today's form, no
+// path prefix) or one or more NAME=URL routes served under /NAME.
+func proxyRoutes(values []string, provider string) ([]proxyRoute, error) {
+	if len(values) == 0 {
+		return nil, errors.New("--upstream is required, for example --upstream https://api.openai.com/v1")
 	}
-	if _, ok := providerVar[f.provider]; !ok {
-		errorf(stderr, "proxy: --provider %q: use openai, anthropic or ollama", f.provider)
-		return f, nil, false
+	var routes []proxyRoute
+	seen := map[string]bool{}
+	for _, v := range values {
+		name, raw := "", v
+		if m := routeName.FindStringSubmatch(v); m != nil && !strings.Contains(m[1], ":") {
+			name, raw = m[1], m[2]
+		}
+		if name == "" && len(values) > 1 {
+			return nil, fmt.Errorf("--upstream %q: with several upstreams, name each one, for example --upstream openai=https://api.openai.com/v1", scrub.String(v))
+		}
+		if name == "healthz" {
+			return nil, errors.New("--upstream healthz=...: that name is taken by /healthz")
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("--upstream: the name %q is used twice", name)
+		}
+		seen[name] = true
+		u, err := httpURL("--upstream", raw, "")
+		if err != nil {
+			return nil, err
+		}
+		p := provider
+		switch {
+		case p != "" && len(values) > 1:
+			return nil, errors.New("--provider describes one upstream; with several, name each route after its provider (openai=, anthropic=) or let it be inferred from the URL")
+		case p == "" && providerVar[name] != "":
+			p = name
+		case p == "":
+			p = inferProvider(u)
+		}
+		if _, ok := providerVar[p]; !ok {
+			return nil, fmt.Errorf("--provider %q: use openai, anthropic or ollama", p)
+		}
+		if name != "" && p == "ollama" {
+			return nil, errors.New("an Ollama upstream needs its own proxy (one plain --upstream): Ollama clients read OLLAMA_HOST as host:port with no path")
+		}
+		routes = append(routes, proxyRoute{name: name, provider: p, upstream: u})
 	}
-	return f, u, true
+	return routes, nil
 }
 
 // inferProvider guesses how to read calls to u (decision 0006).
@@ -102,10 +160,11 @@ func inferProvider(u *url.URL) string {
 }
 
 func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	f, upstream, ok := parseProxyFlags(args, stderr)
+	f, routes, ok := parseProxyFlags(args, stderr)
 	if !ok {
 		return exitUsage
 	}
+	f.durableCheck = true
 	idHeaders, err := f.identity.headers()
 	if err != nil {
 		errorf(stderr, "proxy: %v", err)
@@ -143,8 +202,16 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return exitUsage
 	}
 	actor := adr.Actor{Type: "agent", ID: truncateID(agentName(f.agent))}
-	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders, QueueSize: testHooks.queueSize})
-	popts := proxy.Options{Single: &proxy.Route{Provider: f.provider, Upstream: upstream}, Sink: rec.Submit}
+	rec := recorder.New(sess, recorder.Options{Actor: actor, IdentityHeaders: idHeaders, QueueSize: sess.queueSize, QueueBytes: sess.queueBytes})
+	popts := proxy.Options{Sink: rec.Submit}
+	if routes[0].name == "" {
+		popts.Single = &proxy.Route{Provider: routes[0].provider, Upstream: routes[0].upstream}
+	} else {
+		popts.Routes = map[string]proxy.Route{}
+		for _, r := range routes {
+			popts.Routes[r.name] = proxy.Route{Provider: r.provider, Upstream: r.upstream}
+		}
+	}
 	if f.requireRecord {
 		popts.Gate = func() bool { return !rec.Health().Degraded }
 		popts.Refused = rec.Refused
@@ -156,7 +223,15 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		errorf(stderr, "proxy: %v", errors.Join(err, sess.Close("error")))
 		return exitUsage
 	}
-	hs := &healthState{provider: f.provider, session: filepath.Base(sess.Dir()), rec: rec}
+	hs := &healthState{provider: routes[0].provider, session: filepath.Base(sess.Dir()), rec: rec}
+	routeInfo := map[string]any{}
+	if routes[0].name != "" {
+		hs.provider, hs.routes = "routes", map[string]string{}
+		for _, r := range routes {
+			hs.routes[r.name] = r.provider
+			routeInfo[r.name] = map[string]any{"provider": r.provider, "upstream": scrub.String(r.upstream.String())}
+		}
+	}
 	if otlpL != nil {
 		hs.otlp = otlpL.Addr().String()
 	}
@@ -168,8 +243,9 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		Decision: &adr.Decision{Outcome: "observed"},
 		Body: map[string]any{
 			"mode":             "proxy",
-			"provider":         f.provider,
-			"upstream":         scrub.String(upstream.String()),
+			"provider":         hs.provider,
+			"upstream":         scrub.String(routes[0].upstream.String()),
+			"routes":           routeInfo,
 			"listen":           l.Addr().String(),
 			"otlp":             nonEmptyStr(hs.otlp, "off"),
 			"identity_headers": idHeaders,
@@ -205,8 +281,17 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	base := "http://" + l.Addr().String()
 	_, _ = fmt.Fprintln(stdout, base)
-	errorf(stderr, "proxy for %s (%s) is at the URL above. In the agent set %s=%s. Ctrl-C or SIGTERM stops it and seals the recording.",
-		scrub.String(upstream.String()), f.provider, providerVar[f.provider], envValue(f.provider, base))
+	if r := routes[0]; r.name == "" {
+		errorf(stderr, "proxy for %s (%s) is at the URL above. In the agent set %s=%s. Ctrl-C or SIGTERM stops it and seals the recording.",
+			scrub.String(r.upstream.String()), r.provider, providerVar[r.provider], envValue(r.provider, base))
+	} else {
+		for _, r := range routes {
+			at := base + "/" + r.name
+			errorf(stderr, "proxy for %s (%s) is at %s. In the agent set %s=%s.",
+				scrub.String(r.upstream.String()), r.provider, at, providerVar[r.provider], envValue(r.provider, at))
+		}
+		errorf(stderr, "Each route is at the URL above plus /NAME. Ctrl-C or SIGTERM stops the proxy and seals the recording.")
+	}
 
 	reason := "signal"
 	select {
@@ -286,6 +371,7 @@ func nonEmptyStr(s, def string) string {
 // healthState answers /healthz.
 type healthState struct {
 	provider, session, otlp string
+	routes                  map[string]string // route name to provider, for named upstreams
 	rec                     *recorder.Recorder
 }
 
@@ -297,6 +383,9 @@ type healthReply struct {
 	Recording string `json:"recording"`
 	Dropped   int64  `json:"dropped"`
 	OTLP      string `json:"otlp,omitzero"`
+	// Routes maps each named upstream to its provider (Provider is then
+	// "routes"); the agent uses <proxy URL>/<name>.
+	Routes map[string]string `json:"routes,omitempty"`
 }
 
 // withHealth answers GET and HEAD /healthz itself and forwards the rest.
@@ -307,7 +396,7 @@ func withHealth(next http.Handler, hs *healthState) http.Handler {
 			return
 		}
 		h := hs.rec.Health()
-		reply := healthReply{Status: "ok", Provider: hs.provider, Session: hs.session, Recording: "ok", Dropped: h.Dropped, OTLP: hs.otlp}
+		reply := healthReply{Status: "ok", Provider: hs.provider, Session: hs.session, Recording: "ok", Dropped: h.Dropped, OTLP: hs.otlp, Routes: hs.routes}
 		if h.Degraded {
 			reply.Recording = "degraded"
 		}

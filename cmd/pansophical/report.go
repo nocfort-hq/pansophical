@@ -31,7 +31,8 @@ func reportCommand(args []string, stdout, stderr io.Writer) int {
 	to := fs.String("to", "", "file to write (default: report.html in the session folder; for an encrypted recording NAME-report.html in the current folder)")
 	redact := fs.Bool("redact", false, "write a copy that is safe to share: payloads masked, hashes kept")
 	keyPath := fs.String("key", "", "trusted public key, PEM (default ~/.pansophical/keys/default.pub)")
-	decryptKey := fs.String("decrypt-key", "", decryptKeyHelp)
+	var decryptKey listFlag
+	fs.Var(&decryptKey, "decrypt-key", decryptKeyHelp)
 	open := fs.Bool("open", false, "open the report in the system browser")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
@@ -45,7 +46,7 @@ func reportCommand(args []string, stdout, stderr io.Writer) int {
 		errorf(stderr, "report: %v", err)
 		return exitUsage
 	}
-	rec, err := openForReading(dir, *decryptKey)
+	rec, err := openForReading(dir, decryptKey)
 	if err != nil {
 		errorf(stderr, "report: %v", err)
 		return exitUsage
@@ -185,7 +186,7 @@ func autoReport(dir string, off bool, stderr io.Writer) {
 		errorf(stderr, "report: %s", filepath.Join(dir, fullReportFile))
 		return
 	}
-	priv, err := decryptionKey("")
+	priv, err := decryptionKeyFor(nil, dir)
 	if err != nil || priv == nil || priv.Public().KeyID() != keyID {
 		errorf(stderr, "no summary: recording key %s is not on this machine. Run pansophical report %s where recording.key is", keyID, name)
 		return
