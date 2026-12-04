@@ -43,10 +43,13 @@ func killedProxy(t *testing.T, home, out, upstream string) string {
 		t.Fatalf("call through the proxy: %d", status)
 	}
 	// The recorder writes asynchronously; wait until the call is on disk.
+	// Sessions started in the same second sort by their random suffix, so
+	// look for the open one rather than the newest.
 	infos := waitFor(t, func() []session.Info {
-		in := listSessions(t, out)
-		if len(in) > 0 && !in[0].Sealed && in[0].Records >= 3 { // newest: start, process_start, model_call
-			return in
+		for _, in := range listSessions(t, out) {
+			if !in.Sealed && in.Records >= 3 { // start, process_start, model_call
+				return []session.Info{in}
+			}
 		}
 		return nil
 	})
