@@ -169,6 +169,7 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			"otlp":             nonEmptyStr(hs.otlp, "off"),
 			"identity_headers": idHeaders,
 			"os":               runtime.GOOS + "/" + runtime.GOARCH,
+			"encryption":       encryptionInfo(sess),
 		},
 	})
 	if err != nil {

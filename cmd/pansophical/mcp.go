@@ -36,6 +36,7 @@ const parentSessionEnv = "PANSOPHICAL_PARENT_SESSION"
 
 type mcpFlags struct {
 	out, key, httpURL, listen string
+	encrypt                   encryptFlags
 	cmd                       []string
 }
 
@@ -49,6 +50,7 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&f.key, "key", "", "private signing key, PEM (default ~/.pansophical/keys/default.key)")
 	fs.StringVar(&f.httpURL, "http", "", "URL of a Streamable HTTP MCP server to proxy (instead of a stdio command)")
 	fs.StringVar(&f.listen, "listen", "127.0.0.1:0", "local address for the HTTP proxy (loopback only)")
+	f.encrypt.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -70,7 +72,7 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	}
-	sess, err := openSession(f.out, f.key, stderr)
+	sess, err := openRecording(sessionFlags{out: f.out, key: f.key, encrypt: f.encrypt}, stderr)
 	if err != nil {
 		errorf(stderr, "mcp: %v", err)
 		return exitUsage
@@ -80,11 +82,6 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 		return mcpHTTP(upstream, f.listen, sess, rec, stdout, stderr)
 	}
 	return mcpStdio(f.cmd, sess, rec, stderr)
-}
-
-// openSession resolves the output folder and key and creates a session.
-func openSession(out, key string, stderr io.Writer) (*session.Session, error) {
-	return openRecording(sessionFlags{out: out, key: key}, stderr)
 }
 
 func checkLoopback(addr string) error {
@@ -102,7 +99,7 @@ func checkLoopback(addr string) error {
 }
 
 func mcpStart(sess *session.Session, mode string, extra map[string]any) error {
-	body := map[string]any{"mode": mode, "os": runtime.GOOS + "/" + runtime.GOARCH}
+	body := map[string]any{"mode": mode, "os": runtime.GOOS + "/" + runtime.GOARCH, "encryption": encryptionInfo(sess)}
 	if p := os.Getenv(parentSessionEnv); p != "" {
 		body["parent_session"] = truncateID(scrub.String(p))
 	}

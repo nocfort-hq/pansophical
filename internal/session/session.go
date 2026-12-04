@@ -8,9 +8,16 @@
 //	  part-0001.jsonl
 //	  part-0002.jsonl        (after rotation)
 //	  blobs/<sha256>.gz
+//
+// An encrypted session (decision note 0008) holds instead:
+//
+//	session.key.enc        recording key ID, session nonce, sealed naming key
+//	part-0001.jsonl.enc
+//	blobs/<HMAC of sha256>.gz.enc
 package session
 
 import (
+	"bytes"
 	"compress/gzip"
 	"crypto/rand"
 	"crypto/sha256"
@@ -23,8 +30,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nocfort-hq/pansophical/internal/vault"
 	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
 )
+
+// SessionKeyFile is the file in an encrypted session folder that holds its
+// session key, sealed to the recording key.
+const SessionKeyFile = "session.key.enc"
 
 // ErrClosed is returned after Close.
 var ErrClosed = errors.New("session: closed")
@@ -41,6 +53,9 @@ type Options struct {
 	RotateEvery time.Duration
 	// RotateBytes starts a new part once the current one reaches this size (0 = never).
 	RotateBytes int64
+	// EncryptTo, when set, encrypts every part and blob to this recording
+	// key. Only the public key is needed to write.
+	EncryptTo *vault.PublicKey
 	// Clock defaults to time.Now; Rand defaults to crypto/rand.
 	Clock func() time.Time
 	Rand  io.Reader
@@ -53,6 +68,8 @@ type Session struct {
 	opts      Options
 	part      int
 	file      *os.File
+	sk        *vault.SessionKey
+	pw        *vault.PartWriter
 	out       io.Writer
 	size      int64
 	w         *adr.Writer
@@ -89,6 +106,16 @@ func Create(opts Options) (*Session, error) {
 		return nil, fmt.Errorf("session: create blobs folder: %w", err)
 	}
 	s := &Session{dir: dir, opts: opts}
+	if opts.EncryptTo != nil {
+		sk, file, err := vault.NewSessionKey(opts.EncryptTo)
+		if err != nil {
+			return nil, fmt.Errorf("session: %w", err)
+		}
+		if err := writeNewFile(filepath.Join(dir, SessionKeyFile), file); err != nil {
+			return nil, err
+		}
+		s.sk = sk
+	}
 	if err := s.openPart(); err != nil {
 		return nil, err
 	}
@@ -117,18 +144,61 @@ func (s *Session) writerOptions() adr.WriterOptions {
 	return adr.WriterOptions{Producer: s.opts.Producer, Clock: s.opts.Clock, Rand: s.opts.Rand}
 }
 
+func writeNewFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // path built from our own session folder
+	if err != nil {
+		return fmt.Errorf("session: create %s: %w", path, err)
+	}
+	_, werr := f.Write(data)
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if err := errors.Join(werr, f.Close()); err != nil {
+		return fmt.Errorf("session: write %s: %w", path, err)
+	}
+	return nil
+}
+
+// Encrypted reports whether the session is encrypted, and to which
+// recording key.
+func (s *Session) Encrypted() (keyID string, ok bool) {
+	if s.sk == nil {
+		return "", false
+	}
+	return s.sk.KeyID(), true
+}
+
+func (s *Session) partName(n int) string {
+	if s.sk != nil {
+		return EncPartName(n)
+	}
+	return PartName(n)
+}
+
+// openPart creates the next part file. On failure no part is open and the
+// part number is unchanged, so the next attempt reuses it.
 func (s *Session) openPart() error {
-	s.part++
-	p := filepath.Join(s.dir, PartName(s.part))
+	p := filepath.Join(s.dir, s.partName(s.part+1))
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // path built from our own session folder
 	if err != nil {
 		return fmt.Errorf("session: create %s: %w", p, err)
 	}
-	s.file = f
 	// No buffering: the ADR writer makes one Write per record and does not
 	// advance the chain when it fails, so a full disk loses records (later
-	// reported as a gap) without breaking the chain.
-	s.out = &countingWriter{w: f, n: &s.size}
+	// reported as a gap) without breaking the chain. Encrypted, each record
+	// is one frame; after a failed write the part is retired and the next
+	// record starts a new part (rotateIfDue).
+	var w io.Writer = f
+	if s.sk != nil {
+		pw, err := vault.NewPartWriter(f, s.sk, filepath.Base(p))
+		if err != nil {
+			return errors.Join(fmt.Errorf("session: %w", err), f.Close(), os.Remove(p))
+		}
+		s.pw, w = pw, pw
+	}
+	s.part++
+	s.file = f
+	s.out = &countingWriter{w: w, n: &s.size}
 	s.size = 0
 	s.partStart = s.opts.Clock()
 	return nil
@@ -136,6 +206,9 @@ func (s *Session) openPart() error {
 
 // PartName is the file name of part n (1-based).
 func PartName(n int) string { return fmt.Sprintf("part-%04d.jsonl", n) }
+
+// EncPartName is the file name of encrypted part n (1-based).
+func EncPartName(n int) string { return PartName(n) + ".enc" }
 
 // Dir is the session folder.
 func (s *Session) Dir() string { return s.dir }
@@ -165,20 +238,36 @@ func (s *Session) Gap(start, end time.Time, dropped int64, reason string) error 
 	if s.closed {
 		return ErrClosed
 	}
+	if err := s.rotateIfDue(); err != nil {
+		return err
+	}
 	if _, err := s.w.Gap(start, end, dropped, reason); err != nil {
 		return fmt.Errorf("session: gap: %w", err)
 	}
 	return nil
 }
 
+// needsPart reports that no part can take records: none is open (an
+// earlier rotation failed) or an encrypted part was retired after a failed
+// write.
+func (s *Session) needsPart() bool {
+	return s.file == nil || (s.pw != nil && s.pw.Broken())
+}
+
+// rotateIfDue starts a new part when one is due or needed. If that fails,
+// the chain state is kept and the next call tries again.
 func (s *Session) rotateIfDue() error {
-	due := (s.opts.RotateBytes > 0 && s.size >= s.opts.RotateBytes) ||
+	due := s.needsPart() ||
+		(s.opts.RotateBytes > 0 && s.size >= s.opts.RotateBytes) ||
 		(s.opts.RotateEvery > 0 && s.opts.Clock().Sub(s.partStart) >= s.opts.RotateEvery)
 	if !due {
 		return nil
 	}
 	state := s.w.State()
-	if err := s.closeFile(); err != nil {
+	retired := s.pw != nil && s.pw.Broken()
+	if err := s.closeFile(); err != nil && !retired {
+		// A retired part already failed; its close error adds nothing, and
+		// returning it would stop the session from recovering.
 		return err
 	}
 	if err := s.openPart(); err != nil {
@@ -186,17 +275,28 @@ func (s *Session) rotateIfDue() error {
 	}
 	w, err := adr.ContinueWriter(s.out, s.opts.Signer, state, s.writerOptions())
 	if err != nil {
-		return fmt.Errorf("session: start part %d: %w", s.part, err)
+		// Not even the part_start record fits (a full disk): drop the new
+		// file so a later attempt reuses its number instead of leaving a
+		// trail of empty parts.
+		name := s.file.Name()
+		s.part--
+		return errors.Join(fmt.Errorf("session: start part %d: %w", s.part+1, err), s.closeFile(), os.Remove(name))
 	}
 	s.w = w
 	return nil
 }
 
+// closeFile closes the open part, if any. Afterwards no part is open.
 func (s *Session) closeFile() error {
-	if err := s.file.Sync(); err != nil {
-		return errors.Join(fmt.Errorf("session: sync: %w", err), s.file.Close())
+	f := s.file
+	if f == nil {
+		return nil
 	}
-	if err := s.file.Close(); err != nil {
+	s.file, s.pw, s.out = nil, nil, nil
+	if err := f.Sync(); err != nil {
+		return errors.Join(fmt.Errorf("session: sync: %w", err), f.Close())
+	}
+	if err := f.Close(); err != nil {
 		return fmt.Errorf("session: close part: %w", err)
 	}
 	return nil
@@ -210,7 +310,13 @@ func (s *Session) Close(reason string) error {
 		return ErrClosed
 	}
 	s.closed = true
-	_, sealErr := s.w.Seal(reason)
+	var sealErr error
+	if s.needsPart() {
+		sealErr = s.rotateIfDue()
+	}
+	if sealErr == nil {
+		_, sealErr = s.w.Seal(reason)
+	}
 	if sealErr != nil {
 		sealErr = fmt.Errorf("session: seal: %w", sealErr)
 	}
@@ -224,16 +330,31 @@ func (s *Session) PutBlob(role, mediaType string, data []byte) (adr.Blob, error)
 	hexSum := hex.EncodeToString(sum[:])
 	ref := adr.Blob{Role: role, Hash: "sha256:" + hexSum, Size: int64(len(data)), MediaType: mediaType}
 	final := filepath.Join(s.dir, "blobs", hexSum+".gz")
+	if s.sk != nil {
+		final = filepath.Join(s.dir, "blobs", s.sk.BlobName(hexSum)+".gz.enc")
+	}
 	if _, err := os.Stat(final); err == nil {
 		return ref, nil
+	}
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	_, werr := zw.Write(data)
+	if werr = errors.Join(werr, zw.Close()); werr != nil {
+		return adr.Blob{}, fmt.Errorf("session: compress blob: %w", werr)
+	}
+	stored := gz.Bytes()
+	if s.sk != nil {
+		var err error
+		if stored, err = s.sk.SealBlob(hexSum, stored); err != nil {
+			return adr.Blob{}, fmt.Errorf("session: %w", err)
+		}
 	}
 	tmp, err := os.CreateTemp(filepath.Join(s.dir, "blobs"), ".tmp-*")
 	if err != nil {
 		return adr.Blob{}, fmt.Errorf("session: blob: %w", err)
 	}
-	zw := gzip.NewWriter(tmp)
-	_, werr := zw.Write(data)
-	werr = errors.Join(werr, zw.Close(), tmp.Close())
+	_, werr = tmp.Write(stored)
+	werr = errors.Join(werr, tmp.Close())
 	if werr != nil {
 		return adr.Blob{}, errors.Join(fmt.Errorf("session: write blob: %w", werr), os.Remove(tmp.Name()))
 	}

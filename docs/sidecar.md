@@ -12,6 +12,7 @@ pansophical proxy --upstream https://api.openai.com/v1 --rotate 1h --keep 14d
 - The provider is guessed from the URL (`api.anthropic.com` is Anthropic, port 11434 is Ollama, anything else is OpenAI-compatible); `--provider` overrides it.
 - Set `--rotate` for long-running services, so each recording part stays a manageable size, and `--keep` to delete old recordings.
 - Write recordings to a mounted volume (`--out` or `PANSOPHICAL_OUT`), or they vanish with the container.
+- Recordings are encrypted. Give the sidecar only the recording public key (`--encrypt-to` or `PANSOPHICAL_ENCRYPT_TO`), so decryption happens only where you keep the private key. See [keys.md](keys.md).
 - `GET /healthz` answers 200 while the proxy runs. Its `recording` field says `degraded` if records are being lost, for example on a full disk; the proxy keeps forwarding either way.
 - SIGTERM stops it: requests in flight get up to 25 seconds, then the recording is sealed.
 - Add `--otlp 127.0.0.1:4318` to also receive OpenTelemetry traces.
@@ -33,10 +34,11 @@ spec:
           value: http://127.0.0.1:7080
     - name: pansophical
       image: example/pansophical:0.1   # an image with the pansophical binary
-      args: ["proxy", "--upstream", "https://api.openai.com/v1", "--out", "/recordings", "--rotate", "1h", "--key", "/keys/signing.key"]
+      args: ["proxy", "--upstream", "https://api.openai.com/v1", "--out", "/recordings", "--rotate", "1h",
+             "--key", "/keys/signing.key", "--encrypt-to", "/keys/recording.pub"]
       volumeMounts:
         - { name: recordings, mountPath: /recordings }
-        - { name: signing-key, mountPath: /keys, readOnly: true }
+        - { name: keys, mountPath: /keys, readOnly: true }
       livenessProbe:
         httpGet: { path: /healthz, port: 7080 }
         periodSeconds: 10
@@ -44,11 +46,11 @@ spec:
   volumes:
     - name: recordings
       persistentVolumeClaim: { claimName: agent-recordings }
-    - name: signing-key
-      secret: { secretName: pansophical-signing-key }
+    - name: keys
+      secret: { secretName: pansophical-keys }   # signing.key and recording.pub only
 ```
 
-The secret holds a private key made with `nocfort-adr keygen`. Without `--key`, Pansophical creates a key inside the container on first start, which is lost when the container is replaced. Replicas can share one key; each process still writes its own chain.
+The secret holds a signing private key made with `nocfort-adr keygen` and the public half of a recording key made with `pansophical keygen --recording`. The recording **private** key stays off the cluster, so the sidecar writes encrypted recordings it cannot read; decrypt them on your own machine with `--decrypt-key` ([keys.md](keys.md)). Without `--key` and `--encrypt-to`, Pansophical creates both keys inside the container on first start, and they are lost when the container is replaced, along with any way to read the recordings. Replicas can share both keys; each process still writes its own chain.
 
 ## Amazon ECS
 
@@ -58,10 +60,14 @@ With the `awsvpc` network mode, containers in a task share `127.0.0.1`.
 {
   "name": "pansophical",
   "image": "example/pansophical:0.1",
-  "command": ["proxy", "--upstream", "https://api.openai.com/v1", "--out", "/recordings", "--rotate", "1h"],
+  "command": ["proxy", "--upstream", "https://api.openai.com/v1", "--out", "/recordings", "--rotate", "1h",
+              "--key", "/keys/signing.key", "--encrypt-to", "/keys/recording.pub"],
   "essential": false,
   "healthCheck": { "command": ["CMD", "pansophical", "env", "http://127.0.0.1:7080"], "interval": 10 },
-  "mountPoints": [{ "sourceVolume": "recordings", "containerPath": "/recordings" }]
+  "mountPoints": [
+    { "sourceVolume": "recordings", "containerPath": "/recordings" },
+    { "sourceVolume": "keys", "containerPath": "/keys", "readOnly": true }
+  ]
 }
 ```
 
@@ -80,8 +86,9 @@ services:
     depends_on: [pansophical]
   pansophical:
     image: example/pansophical:0.1
-    command: ["proxy", "--upstream", "https://api.openai.com/v1", "--listen", "0.0.0.0:7080", "--out", "/recordings", "--rotate", "1h"]
-    volumes: ["./recordings:/recordings"]
+    command: ["proxy", "--upstream", "https://api.openai.com/v1", "--listen", "0.0.0.0:7080", "--out", "/recordings", "--rotate", "1h",
+              "--key", "/keys/signing.key", "--encrypt-to", "/keys/recording.pub"]
+    volumes: ["./recordings:/recordings", "./keys:/keys:ro"]
     restart: unless-stopped
 ```
 

@@ -140,6 +140,26 @@ func VerifyFiles(paths []string, opts VerifyOptions) (*Report, error) {
 	return v.finish(), nil
 }
 
+// Part is one named stream of a chain, such as a part file that was
+// decrypted in memory.
+type Part struct {
+	Name string
+	R    io.Reader
+}
+
+// VerifyParts verifies the given streams, in order, as the parts of one
+// chain. Like VerifyFiles, the error is non-nil only when a stream cannot be
+// read.
+func VerifyParts(parts []Part, opts VerifyOptions) (*Report, error) {
+	v := newVerifier(opts)
+	for _, p := range parts {
+		if err := v.feed(p.R, p.Name); err != nil {
+			return nil, err
+		}
+	}
+	return v.finish(), nil
+}
+
 // Verify verifies one stream holding a whole chain (or its parts, in order).
 // name labels findings.
 func Verify(r io.Reader, name string, opts VerifyOptions) (*Report, error) {

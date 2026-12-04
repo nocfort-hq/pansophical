@@ -27,7 +27,6 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/nocfort-hq/pansophical/internal/recorder"
-	"github.com/nocfort-hq/pansophical/internal/session"
 	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
 )
 
@@ -45,6 +44,9 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv("PANSOPHICAL_TEST_AGENT") == "1" {
 		os.Exit(fakeAgent())
+	}
+	if os.Getenv("PANSOPHICAL_TEST_QUIET_CHILD") == "1" {
+		os.Exit(0) // a child that makes no calls
 	}
 	if os.Getenv("PANSOPHICAL_TEST_CLI") == "1" {
 		// The test binary acts as the pansophical CLI, or as the MCP server
@@ -209,11 +211,14 @@ func TestRecordEndToEnd(t *testing.T) {
 		t.Errorf("summary missing: %s", stderr.String())
 	}
 
-	infos, err := session.List(out)
-	if err != nil || len(infos) != 1 {
-		t.Fatalf("sessions: %v %v", infos, err)
+	infos := listSessions(t, out)
+	if len(infos) != 1 {
+		t.Fatalf("sessions: %v", infos)
 	}
 	in := infos[0]
+	if !in.Encrypted || !strings.Contains(stderr.String(), "created recording key mlkem1024p384:") {
+		t.Errorf("not encrypted by default (decision note 0008): %+v\n%s", in, stderr.String())
+	}
 	if !in.Sealed || in.ExitCode == nil || *in.ExitCode != 7 || in.Parts < 2 {
 		t.Errorf("session = %+v", in)
 	}
@@ -221,29 +226,8 @@ func TestRecordEndToEnd(t *testing.T) {
 		t.Errorf("command not scrubbed: %q", in.Command)
 	}
 
-	// No fake credential appears in any file, compressed or not.
-	_ = filepath.WalkDir(in.Dir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := os.ReadFile(p) //nolint:gosec // test
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.HasSuffix(p, ".gz") {
-			zr, err := gzip.NewReader(bytes.NewReader(data))
-			if err != nil {
-				t.Fatal(err)
-			}
-			data, _ = io.ReadAll(zr)
-		}
-		for _, secret := range []string{fakeOpenAIKey, fakeAnthropicKey, fakeInBody} {
-			if bytes.Contains(data, []byte(secret)) {
-				t.Errorf("%s contains a credential", p)
-			}
-		}
-		return nil
-	})
+	// No fake credential appears in any file, as stored or read back.
+	assertNoSecret(t, in.Dir, fakeOpenAIKey, fakeAnthropicKey, fakeInBody)
 
 	// verify: clean with the default key created on first use.
 	var vout bytes.Buffer
@@ -252,8 +236,7 @@ func TestRecordEndToEnd(t *testing.T) {
 	}
 
 	// Records are post-quantum signed by default (decision note 0008).
-	parts, _ := session.PartFiles(in.Dir)
-	first, _ := os.ReadFile(parts[0])
+	first := partText(t, in.Dir, 0)
 	if !bytes.Contains(first, []byte(`"alg":"`+adr.AlgHybrid+`"`)) || !bytes.Contains(first, []byte(`"kid":"hybrid:`)) {
 		t.Errorf("first part is not hybrid-signed: %.300s", first)
 	}

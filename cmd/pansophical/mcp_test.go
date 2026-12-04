@@ -83,7 +83,8 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 		t.Errorf("summary missing: %s", stderr.String())
 	}
 
-	infos, _ := session.List(out)
+	t.Setenv("PANSOPHICAL_HOME", home)
+	infos := listSessions(t, out)
 	if len(infos) != 1 || !infos[0].Sealed || infos[0].ExitCode == nil || *infos[0].ExitCode != 5 {
 		t.Fatalf("session = %+v", infos)
 	}
@@ -93,33 +94,12 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 		t.Fatalf("verify = %d:\n%s", code, vout.String())
 	}
 	assertNoSecret(t, infos[0].Dir, fakeMCPToken)
-	all, _ := os.ReadFile(filepath.Join(infos[0].Dir, "part-0001.jsonl"))
+	all := partText(t, infos[0].Dir, 0)
 	for _, want := range []string{mcp.TypeInitialize, mcp.TypeToolList, mcp.TypeToolCall, `"parent_session":"20261203-100000-abcdef12"`, `"target":"mcp:fake-files"`} {
 		if !bytes.Contains(all, []byte(want)) {
 			t.Errorf("recording lacks %s", want)
 		}
 	}
-}
-
-func assertNoSecret(t *testing.T, dir, secret string) {
-	t.Helper()
-	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, _ := os.ReadFile(p) //nolint:gosec // test
-		if strings.HasSuffix(p, ".gz") {
-			hexSum := strings.TrimSuffix(filepath.Base(p), ".gz")
-			data, err = session.ReadBlob(dir, "sha256:"+hexSum)
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		if bytes.Contains(data, []byte(secret)) {
-			t.Errorf("%s contains a credential", p)
-		}
-		return nil
-	})
 }
 
 func TestMCPHTTPExchanges(t *testing.T) {

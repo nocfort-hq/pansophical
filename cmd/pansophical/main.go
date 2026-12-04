@@ -32,23 +32,29 @@ const (
 
 const usage = `usage:
   pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR]
-                     [--no-otel] [--identity-header NAME]... -- CMD [ARGS]
+                     [--encrypt-to FILE | --no-encrypt] [--no-otel] [--identity-header NAME]... -- CMD [ARGS]
                                      run CMD with its model calls and OpenTelemetry traces recorded;
                                      exits with CMD's exit code
   pansophical proxy --upstream URL [--provider P] [--listen ADDR] [--otlp ADDR] [--agent NAME]
                     [--identity-header NAME]... [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR]
+                    [--encrypt-to FILE | --no-encrypt]
                                      run the model proxy on its own, for sidecars and services;
                                      prints its URL and runs until stopped
   pansophical env [--format sh|dotenv|powershell] [--provider P] [--otlp URL] URL...
                                      print the variables that point an agent at running proxies
-  pansophical mcp [--out DIR] [--key FILE] -- SERVER [ARGS]
+  pansophical mcp [--out DIR] [--key FILE] [--encrypt-to FILE | --no-encrypt] -- SERVER [ARGS]
                                      run a stdio MCP server and record its messages;
                                      use it in your MCP client in place of SERVER
-  pansophical mcp --http URL [--listen ADDR] [--out DIR] [--key FILE]
+  pansophical mcp --http URL [--listen ADDR] [--out DIR] [--key FILE] [--encrypt-to FILE | --no-encrypt]
                                      proxy an HTTP MCP server; prints the local URL to use
-  pansophical verify [--key FILE] [--out DIR] [--json] SESSION
+  pansophical verify [--key FILE] [--decrypt-key FILE] [--out DIR] [--json] SESSION
                                      check a recording's signatures, chain and stored bodies
-  pansophical sessions [--out DIR]   list recordings, newest first
+  pansophical sessions [--out DIR] [--decrypt-key FILE]
+                                     list recordings, newest first
+  pansophical decrypt [--decrypt-key FILE] [--out DIR] --to DIR SESSION
+                                     write a plain copy of an encrypted recording
+  pansophical keygen --recording [--dir DIR]
+                                     make a recording key pair (recording.key, recording.pub)
   pansophical sessions prune --older-than DUR [--out DIR]
                                      delete recordings older than DUR (for example 14d, 12h)
   pansophical version
@@ -79,6 +85,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return verify(args[1:], stdout, stderr)
 	case "sessions":
 		return sessions(args[1:], stdout, stderr)
+	case "decrypt":
+		return decryptCommand(args[1:], stdout, stderr)
+	case "keygen":
+		return keygenCommand(args[1:], stdout, stderr)
 	case "version", "--version":
 		if len(args) != 1 {
 			break

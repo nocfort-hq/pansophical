@@ -27,6 +27,7 @@ import (
 	"github.com/nocfort-hq/pansophical/internal/recorder"
 	"github.com/nocfort-hq/pansophical/internal/scrub"
 	"github.com/nocfort-hq/pansophical/internal/session"
+	"github.com/nocfort-hq/pansophical/internal/vault"
 	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
 )
 
@@ -53,6 +54,60 @@ type recordFlags struct {
 // sessionFlags are the recording options shared by record and proxy.
 type sessionFlags struct {
 	out, key, rotate, rotateSize, keep string
+	encrypt                            encryptFlags
+}
+
+// encryptFlags choose how recordings are encrypted (decision note 0008).
+type encryptFlags struct {
+	to  string
+	off bool
+}
+
+func (e *encryptFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&e.to, "encrypt-to", "", "recording public key to encrypt to, PEM (default $PANSOPHICAL_ENCRYPT_TO or ~/.pansophical/keys/recording.pub, created on first use)")
+	fs.BoolVar(&e.off, "no-encrypt", false, "write the recording unencrypted")
+}
+
+// publicKey returns the key to encrypt to, or nil for --no-encrypt.
+func (e encryptFlags) publicKey(stderr io.Writer) (*vault.PublicKey, error) {
+	if e.off {
+		if e.to != "" {
+			return nil, errors.New("--encrypt-to and --no-encrypt cannot be used together")
+		}
+		return nil, nil
+	}
+	path := e.to
+	if path == "" {
+		path = os.Getenv("PANSOPHICAL_ENCRYPT_TO")
+	}
+	if path != "" {
+		pub, err := vault.ReadPublicKeyFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("recording key: %w", err)
+		}
+		return pub, nil
+	}
+	privPath, pubPath, err := session.DefaultRecordingKeyPaths()
+	if err != nil {
+		return nil, err //nolint:wrapcheck // descriptive
+	}
+	pub, created, err := session.LoadOrCreateRecordingKey(privPath, pubPath)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // descriptive
+	}
+	if created {
+		errorf(stderr, "created recording key %s in %s; recordings are encrypted to it. Back up %s: without it, recordings cannot be read",
+			pub.KeyID(), filepath.Dir(privPath), filepath.Base(privPath))
+	}
+	return pub, nil
+}
+
+// encryptionInfo is what process_start records say about encryption.
+func encryptionInfo(sess *session.Session) string {
+	if id, ok := sess.Encrypted(); ok {
+		return id
+	}
+	return "off"
 }
 
 func (s *sessionFlags) register(fs *flag.FlagSet) {
@@ -61,6 +116,7 @@ func (s *sessionFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&s.rotate, "rotate", "", "start a new part after this long, for example 1h")
 	fs.StringVar(&s.rotateSize, "rotate-size", "", "start a new part at this size, for example 100MB")
 	fs.StringVar(&s.keep, "keep", "", "first delete recordings older than this, for example 14d")
+	s.encrypt.register(fs)
 }
 
 // openRecording checks the options, prunes old recordings if asked and
@@ -99,7 +155,12 @@ func openRecording(s sessionFlags, stderr io.Writer) (*session.Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	encryptTo, err := s.encrypt.publicKey(stderr)
+	if err != nil {
+		return nil, err
+	}
 	return session.Create(session.Options{ //nolint:wrapcheck // prefixed
+		EncryptTo:   encryptTo,
 		Out:         out,
 		Signer:      signer,
 		Producer:    adr.Producer{Name: "pansophical", Version: version},
@@ -403,6 +464,7 @@ func runChild(argv []string, p *proxies, u upstreams, sess *session.Session, act
 		Decision: &adr.Decision{Outcome: "observed"},
 		Body: map[string]any{
 			"command":       scrub.Args(argv),
+			"encryption":    encryptionInfo(sess),
 			"pid":           pid,
 			"os":            runtime.GOOS + "/" + runtime.GOARCH,
 			"otlp":          otlpInfo(p),
