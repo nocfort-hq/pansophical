@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
@@ -127,7 +128,13 @@ func mustReadBytes(name string) []byte {
 	return b
 }
 
-func mustRead(name string) string { return string(mustReadBytes(name)) }
+// mustRead returns a text asset with LF line ends, so a checkout or build
+// that turned them into CRLF (Windows) still makes the same page and the
+// same CSP hashes. Browsers turn CRLF into LF before hashing an inline
+// element, so a CR left in would also break the page's own CSP.
+func mustRead(name string) string {
+	return strings.ReplaceAll(string(mustReadBytes(name)), "\r\n", "\n")
+}
 
 func cspHash(s string) string {
 	sum := sha256.Sum256([]byte(s))
