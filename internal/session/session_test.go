@@ -186,7 +186,7 @@ func TestListAndPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	infos, err := List(out)
+	infos, err := List(out, nil)
 	if err != nil || len(infos) != 2 {
 		t.Fatalf("List = %d, %v", len(infos), err)
 	}
@@ -207,7 +207,7 @@ func TestListAndPrune(t *testing.T) {
 	if _, err := Prune(out, 0, now); err == nil {
 		t.Error("zero age accepted")
 	}
-	if infos, _ := List(filepath.Join(out, "missing")); infos != nil {
+	if infos, _ := List(filepath.Join(out, "missing"), nil); infos != nil {
 		t.Error("missing folder should list nothing")
 	}
 }

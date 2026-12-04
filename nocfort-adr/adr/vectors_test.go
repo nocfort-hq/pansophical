@@ -15,6 +15,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -460,6 +461,22 @@ func TestVectors(t *testing.T) {
 			}
 			if got != c.Expect {
 				t.Errorf("verdict = %s, want %s", got, c.Expect)
+			}
+			// VerifyParts on the same bytes gives the same report.
+			var parts []Part
+			for _, p := range paths {
+				b, err := os.ReadFile(p) //nolint:gosec // test vector path
+				if err != nil {
+					t.Fatal(err)
+				}
+				parts = append(parts, Part{Name: p, R: bytes.NewReader(b)})
+			}
+			rep2, err := VerifyParts(parts, VerifyOptions{TrustedKeys: keys})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(rep, rep2) {
+				t.Errorf("VerifyParts differs from VerifyFiles:\n%+v\n%+v", rep2, rep)
 			}
 		})
 	}

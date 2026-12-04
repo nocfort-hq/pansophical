@@ -32,6 +32,7 @@ jobs:
           - { pkg: ./internal/providers, name: FuzzParse }
           - { pkg: ./internal/otel, name: FuzzMap }
           - { pkg: ./internal/mcp, name: FuzzRecorder }
+          - { pkg: ./internal/vault, name: FuzzDecryptPart }
     name: fuzz (${{ matrix.target.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

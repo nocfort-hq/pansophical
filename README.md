@@ -23,6 +23,8 @@ If your app sends who a call is for (OpenAI `user` or `safety_identifier`, Anthr
 
 `record` points your agent's model SDKs at a local proxy by setting `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `OLLAMA_HOST` for the agent only. If you already set one of these (for DeepSeek, vLLM, LiteLLM or a remote Ollama), calls still go there. It also sets `OTEL_EXPORTER_OTLP_ENDPOINT`, so agent frameworks that send OpenTelemetry traces (OpenLLMetry, OpenInference, Spring AI and others) report their agents, tools and retrieval steps into the same recording; `--no-otel` turns that off. API keys are passed through to the provider and never written to disk. The proxy runs in its own process and is restarted at once if it fails, so Pansophical is never the reason your agent stops working. How it works: [decision note 0003](docs/decisions/0003-model-proxy-and-record.md).
 
+Recordings are signed with two signatures (Ed25519 and the post-quantum ML-DSA-87) and encrypted on disk with a post-quantum key (ML-KEM-1024 + P-384). Both keys are created on first use in `~/.pansophical/keys/`. Back up `recording.key`: without it, recordings cannot be read. To record on a machine that cannot read recordings, give it only the public key with `--encrypt-to`. See [keys](docs/keys.md).
+
 ## What it will do (v0.1)
 
 | Command | What it does |

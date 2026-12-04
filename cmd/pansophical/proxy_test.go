@@ -96,25 +96,18 @@ func post(t *testing.T, url, body string, header map[string]string) (int, string
 
 func sessionRecords(t *testing.T, out string) (session.Info, []adr.Record) {
 	t.Helper()
-	infos, err := session.List(out)
-	if err != nil || len(infos) != 1 {
-		t.Fatalf("sessions: %v %v", infos, err)
+	infos := listSessions(t, out)
+	if len(infos) != 1 {
+		t.Fatalf("sessions: %v", infos)
 	}
-	parts, _ := session.PartFiles(infos[0].Dir)
-	rep, err := adr.VerifyFiles(parts, adr.VerifyOptions{})
+	r := openTestRecording(t, infos[0].Dir)
+	rep, _, err := r.Verify(adr.VerifyOptions{})
 	if err != nil || !rep.Intact() || len(rep.Gaps) > 0 || !rep.Sealed {
 		t.Fatalf("verify: %v %+v", err, rep)
 	}
-	var recs []adr.Record
-	for _, p := range parts {
-		data, _ := os.ReadFile(p) //nolint:gosec // test
-		for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
-			var r adr.Record
-			if err := json.Unmarshal(line, &r); err != nil {
-				t.Fatal(err)
-			}
-			recs = append(recs, r)
-		}
+	recs, err := r.Records()
+	if err != nil {
+		t.Fatal(err)
 	}
 	return infos[0], recs
 }

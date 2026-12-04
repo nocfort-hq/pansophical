@@ -2,6 +2,7 @@
 
 Status: Accepted
 Date: 2026-12-04
+Amended: 2026-12-04, with the code: the part header no longer repeats the key ID (it is in `session.key.enc`), `info` binds a random session nonce instead of the folder name, frames use the HPKE exporter key with explicit numbering, and the private key file format is RFC 9180's. Security properties are unchanged.
 
 ## Context
 
@@ -54,7 +55,7 @@ Pansophical signs hybrid by default. If `~/.pansophical/keys/default.key` holds 
 
 - `record`, `proxy` and `mcp` need only the **public** key to write. The machine that records cannot read what it recorded unless the private key is also there.
 - The private key decrypts, for `verify`, `report`, `sessions` and the new `pansophical decrypt`.
-- `pansophical keygen --recording` writes `recording.key` (the 64-byte ML-KEM-1024 seed and the P-384 private key, in one PEM block of type `PANSOPHICAL RECORDING PRIVATE KEY`, mode 0600) and `recording.pub`. There is no standard PEM type for a hybrid KEM key yet; ours is versioned and documented.
+- `pansophical keygen --recording` writes `recording.key` (the private key as RFC 9180 `SerializePrivateKey` bytes for `MLKEM1024P384`, in one PEM block of type `PANSOPHICAL RECORDING PRIVATE KEY`, mode 0600) and `recording.pub` (type `PANSOPHICAL RECORDING PUBLIC KEY`). There is no standard PEM type for a hybrid KEM key yet; ours is versioned and documented.
 - Recording key ID: `mlkem1024p384:` + hex of the first 16 bytes of SHA-256 over the public key.
 
 **On by default.** On first use, Pansophical creates a recording key pair in `~/.pansophical/keys/`, next to the signing key, and encrypts from then on. With both keys on one laptop this mostly protects copies that leave the machine (backups, shared folders, uploads), which is how most leaks happen. Real separation is one step away and documented: keep only `recording.pub` on the recording machine (`--encrypt-to recording.pub` or `PANSOPHICAL_ENCRYPT_TO`) and the private key somewhere else. For sidecars, the docs mount only the public key, which matches the PRD rule that decryption happens on the customer's own infrastructure. `--no-encrypt` turns it off, and the `process_start` record says whether the recording is encrypted.
@@ -63,16 +64,17 @@ Pansophical signs hybrid by default. If `~/.pansophical/keys/default.key` holds 
 
 ```
 "PANSOPHICAL-ENC-1\n"                       magic and format version
-suite (2 bytes) | key ID length (1) | key ID | enc length (2) | enc
-frame*:  length (4 bytes, big endian) | HPKE ciphertext of one record line
+suite (2 bytes) | enc length (2) | enc
+frame*:  length (4 bytes, big endian) | AES-256-GCM ciphertext of one record line
 ```
 
-- One HPKE `Sender` per file. Each record line is sealed as one frame; HPKE numbers the frames, so a frame removed, repeated or moved fails to decrypt.
-- The HPKE `info` is the magic, the session ID and the file name, so a part cannot be passed off as another session's or another part's.
+- One HPKE `Sender` per file. Its exporter gives the file's 32-byte frame key (`Export("pansophical part frames", 32)`). Frame n is sealed with AES-256-GCM under that key with the 12-byte nonce n, so a frame removed, repeated or moved fails to decrypt. (This is HPKE's own sequence numbering, made explicit so a reader can report which frame failed.)
+- The HPKE `info` is the magic, the session nonce and the file name, so a part cannot be passed off as another session's or another part's. The session nonce is 16 random bytes stored in the clear in `session.key.enc`, which also names the recording key ID once for the whole session.
+- After a failed write the part is retired: reusing its frame number with different content would reuse an AES-GCM nonce. The next record starts a new part, which has its own key.
 - Cutting the file short at a frame boundary is not detected by the encryption, but it is by the chain (the chain is then unsealed, which `verify` reports). A torn last frame is reported like a torn last line.
 - Encapsulation costs about 0.5 ms and 1,665 bytes per part, once.
 
-**Blobs** (`blobs/<name>.gz.enc`): gzip, then one HPKE single-shot seal with `info` = magic + session ID + the blob's SHA-256. The file name must not be the plaintext SHA-256 any more: anyone could then confirm a guess ("was this exact prompt sent?") by hashing it. Instead each session makes a random 32-byte naming key, stores it HPKE-encrypted in `session.key.enc` in the session folder, and names a blob by HMAC-SHA256(naming key, plaintext SHA-256). Storing the same bytes twice in a session still writes them once. The record's `blobs[].hash` stays the plaintext SHA-256, so `verify` checks a blob after decrypting it, as today.
+**Blobs** (`blobs/<name>.gz.enc`): gzip, then one HPKE single-shot seal with `info` = magic + session nonce + the blob's SHA-256. The file name must not be the plaintext SHA-256 any more: anyone could then confirm a guess ("was this exact prompt sent?") by hashing it. Instead each session makes a random 32-byte naming key, stores it HPKE-encrypted in `session.key.enc` in the session folder, and names a blob by HMAC-SHA256(naming key, plaintext SHA-256). Storing the same bytes twice in a session still writes them once. The record's `blobs[].hash` stays the plaintext SHA-256, so `verify` checks a blob after decrypting it, as today.
 
 **Reading:** `verify`, `report` and `sessions` take `--decrypt-key` (or `PANSOPHICAL_DECRYPT_KEY`; default: the key in `~/.pansophical/keys/` if present). They decrypt in memory and never write plaintext to disk. Without the key, `sessions` lists the session as encrypted, with times and sizes only. `pansophical decrypt <session> --to <folder>` writes a plain copy for tools that need one, with a warning.
 
@@ -94,7 +96,7 @@ No new data. Parts and blobs hold the same C1/C2 data as before; this note lower
 | Downgrade: strip the ML-DSA half and relabel as `Ed25519` | `alg` is inside the hash; the trusted key fixes the algorithm |
 | A recording copy leaks and is kept until quantum computers exist | Hybrid ML-KEM-1024 + P-384 encryption of parts and blobs |
 | Guessing blob contents from file names | Blob names are an HMAC under a per-session secret |
-| Frames removed, reordered or swapped between files or sessions | HPKE frame numbering; `info` binds session ID and file name; the chain catches truncation |
+| Frames removed, reordered or swapped between files or sessions | Frame numbering; `info` binds the session nonce and file name; the chain catches truncation |
 | Recording private key on the same machine | Documented: keep only the public key where recording happens; sidecars mount the public key only |
 | Lost recording private key | Recordings cannot be read, by design. `keygen` and the docs say to back the key up; `record` prints where it is on first creation |
 | A bug in a new implementation | Standard-library primitives only (`crypto/mldsa`, `crypto/hpke`); test vectors; fuzzing of the frame reader |

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/nocfort-hq/pansophical/internal/vault"
 	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
 )
 
@@ -91,4 +92,34 @@ func LoadOrCreateKey(privPath, pubPath string) (adr.PrivateKey, KeyChange, error
 		return adr.PrivateKey{}, KeyLoaded, fmt.Errorf("signing key: %w", err)
 	}
 	return priv, KeyCreated, nil
+}
+
+// DefaultRecordingKeyPaths returns <home>/keys/recording.key and
+// recording.pub, the key pair that encrypts recordings (decision note 0008).
+func DefaultRecordingKeyPaths() (privPath, pubPath string, err error) {
+	h, err := Home()
+	if err != nil {
+		return "", "", err
+	}
+	dir := filepath.Join(h, "keys")
+	return filepath.Join(dir, "recording.key"), filepath.Join(dir, "recording.pub"), nil
+}
+
+// LoadOrCreateRecordingKey returns the public key to encrypt recordings to.
+// If only the public key file exists (a machine that records but must not
+// read), it is used as it is. With neither file, a new pair is created and
+// created is true.
+func LoadOrCreateRecordingKey(privPath, pubPath string) (pub *vault.PublicKey, created bool, err error) {
+	if _, err := os.Stat(privPath); errors.Is(err, os.ErrNotExist) {
+		if pub, err := vault.ReadPublicKeyFile(pubPath); err == nil {
+			return pub, false, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, false, fmt.Errorf("recording key: %w", err)
+		}
+	}
+	priv, created, err := vault.LoadOrCreate(privPath, pubPath)
+	if err != nil {
+		return nil, false, fmt.Errorf("recording key: %w", err)
+	}
+	return priv.Public(), created, nil
 }
