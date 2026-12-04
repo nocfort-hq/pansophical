@@ -34,23 +34,28 @@ const (
 
 const usage = `usage:
   pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR]
-                     [--encrypt-to FILE | --no-encrypt] [--no-report] [--no-otel] [--identity-header NAME]... -- CMD [ARGS]
+                     [--encrypt-to FILE | --no-encrypt] [--no-report] [--no-otel] [--identity-header NAME]...
+                     [--queue-size N] [--queue-memory SIZE] [--require-record] [--require-durable-out] -- CMD [ARGS]
                                      run CMD with its model calls and OpenTelemetry traces recorded;
                                      exits with CMD's exit code
   pansophical doctor [--out DIR] [--timeout DUR] [--keep-running] [--json] -- CMD [ARGS]
                                      run CMD as record would, record nothing, and say whether its
                                      model calls can be recorded and what one change makes it so
-  pansophical proxy --upstream URL [--provider P] [--listen ADDR] [--otlp ADDR] [--agent NAME]
+  pansophical proxy --upstream [NAME=]URL... [--provider P] [--listen ADDR] [--otlp ADDR] [--agent NAME]
                     [--identity-header NAME]... [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR]
                     [--encrypt-to FILE | --no-encrypt] [--no-report]
+                    [--queue-size N] [--queue-memory SIZE] [--require-record] [--require-durable-out]
                                      run the model proxy on its own, for sidecars and services;
-                                     prints its URL and runs until stopped
+                                     prints its URL and runs until stopped; with several NAME=URL
+                                     upstreams each provider is served under /NAME
   pansophical env [--format sh|dotenv|powershell] [--provider P] [--otlp URL] URL...
                                      print the variables that point an agent at running proxies
-  pansophical mcp [--out DIR] [--key FILE] [--encrypt-to FILE | --no-encrypt] [--no-report] -- SERVER [ARGS]
+  pansophical mcp [--out DIR] [--key FILE] [--encrypt-to FILE | --no-encrypt] [--no-report]
+                  [--queue-size N] [--require-record] -- SERVER [ARGS]
                                      run a stdio MCP server and record its messages;
                                      use it in your MCP client in place of SERVER
   pansophical mcp --http URL [--listen ADDR] [--out DIR] [--key FILE] [--encrypt-to FILE | --no-encrypt] [--no-report]
+                  [--queue-size N] [--require-record] [--require-durable-out]
                                      proxy an HTTP MCP server; prints the local URL to use
   pansophical verify [--key FILE] [--decrypt-key FILE] [--out DIR] [--json] SESSION
                                      check a recording's signatures, chain and stored bodies
@@ -63,8 +68,9 @@ const usage = `usage:
                                      record, proxy and mcp do this on their own when they start
   pansophical decrypt [--decrypt-key FILE] [--out DIR] --to DIR SESSION
                                      write a plain copy of an encrypted recording
-  pansophical keygen --recording [--dir DIR]
-                                     make a recording key pair (recording.key, recording.pub)
+  pansophical keygen --recording [--rotate] [--dir DIR]
+                                     make a recording key pair (recording.key, recording.pub);
+                                     --rotate keeps the old pair as recording-<id>.key/.pub
   pansophical sessions prune --older-than DUR [--out DIR]
                                      delete recordings older than DUR (for example 14d, 12h)
   pansophical version
