@@ -160,7 +160,7 @@ func advice(p Provider, host string) string {
 	case KindCompatible:
 		return fmt.Sprintf("%s calls went straight to %s. Set OPENAI_BASE_URL=%s before `pansophical record`, and make the client read OPENAI_BASE_URL instead of its own address (case 2).", p.Name, host, p.BaseURL)
 	default:
-		return fmt.Sprintf("%s calls (%s) cannot go through the v0.1 model proxy (case 3). They are recorded from the app's traces if it sends GenAI spans; HTTPS interception is planned for v0.2.", p.Name, host)
+		return fmt.Sprintf("%s calls (%s) cannot go through the model proxy (case 3). They are recorded from the app's traces if it sends GenAI spans.", p.Name, host)
 	}
 }
 

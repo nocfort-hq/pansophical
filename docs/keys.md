@@ -49,6 +49,19 @@ nocfort-adr verify --key default.pub ./for-audit/part-*.jsonl
 
 The copy holds the recording unencrypted. Protect it, and delete it when the audit is done.
 
+## Rotating the recording key
+
+One recording key reads every recording made with it, however many there are. To change keys, for example once a year or when someone with access leaves:
+
+```sh
+pansophical keygen --recording --rotate
+# kept the old recording key as ~/.pansophical/keys/recording-<id>.key (and .pub)
+```
+
+New recordings use the new key. Every recording names its key in `process_start`, so `verify`, `report`, `sessions`, `seal` and `decrypt` pick the matching key from the keys folder (`recording.key` and any `recording-*.key`) without being told. For keys kept elsewhere, repeat `--decrypt-key`, or list them in `PANSOPHICAL_DECRYPT_KEY` separated like `PATH` (`:` on Linux and macOS, `;` on Windows). Keep the old key as long as you keep recordings made with it (decision note 0012).
+
+If recording machines hold only the public key, copy the new `recording.pub` to them after rotating.
+
 ## Turning encryption off
 
 `--no-encrypt` on `record`, `proxy` or `mcp` writes plain files, as before 0008. The first record of every recording (`process_start`) says which recording key it is encrypted to, or `"encryption":"off"`.

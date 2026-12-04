@@ -21,7 +21,7 @@ Doctor stops the app 2 seconds after the first model call reaches Pansophical, w
 
 ## What it checks before the app starts
 
-- The recordings folder is writable, and the session lock works on it (some network file systems do not support it; crashed recordings there cannot be sealed automatically).
+- The recordings folder is writable, and the session lock works on it (some network file systems do not support it; crashed recordings there cannot be sealed automatically). On Linux it also warns when the folder is on a container's own disk or in memory, where recordings are lost when the container stops.
 - The signing key and the recording key can be read, or will be created on the first `record`. Doctor creates neither.
 - `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL` and `OLLAMA_HOST`, if set, are valid; they show where `record` will forward those calls.
 - `HTTPS_PROXY` or `HTTP_PROXY` already set: doctor leaves your proxy alone and cannot watch for calls that go around Pansophical.
@@ -53,7 +53,7 @@ Usage errors and failed checks exit 2.
 | --- | --- |
 | `api.openai.com`, `api.anthropic.com` | The app sets that address itself. Make the client read `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL`, or point its base URL setting at Pansophical |
 | `api.deepseek.com`, `api.groq.com`, `api.mistral.ai`, `api.together.xyz`, `openrouter.ai`, `api.fireworks.ai` | OpenAI-compatible: set `OPENAI_BASE_URL` to the provider's address (doctor prints it) before `record`, and make the client read it |
-| `*.openai.azure.com`, `bedrock-runtime.*.amazonaws.com`, `*aiplatform.googleapis.com`, `generativelanguage.googleapis.com` | Azure OpenAI, Bedrock, Vertex AI, Gemini API: the v0.1 model proxy cannot record them. They are recorded from the app's traces if it sends GenAI spans; HTTPS interception is planned for v0.2 |
+| `*.openai.azure.com`, `bedrock-runtime.*.amazonaws.com`, `*aiplatform.googleapis.com`, `generativelanguage.googleapis.com` | Azure OpenAI, Bedrock, Vertex AI, Gemini API: the model proxy cannot record them. They are recorded from the app's traces if it sends GenAI spans |
 
 ### Common base URL settings
 
