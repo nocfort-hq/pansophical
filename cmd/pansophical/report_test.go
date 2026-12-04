@@ -139,3 +139,16 @@ func TestAutomaticReports(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserCommand(t *testing.T) {
+	odd := `/tmp/a b; rm -rf ~ $(x).html`
+	for _, goos := range []string{"darwin", "windows", "linux"} {
+		argv, err := browserCommand(goos, odd)
+		if err != nil || argv[len(argv)-1] != odd {
+			t.Errorf("%s: %v %v", goos, argv, err)
+		}
+	}
+	if _, err := browserCommand("plan9", odd); err == nil {
+		t.Error("plan9 accepted")
+	}
+}

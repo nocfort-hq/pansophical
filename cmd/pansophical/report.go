@@ -4,11 +4,14 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 
 	"github.com/nocfort-hq/pansophical/internal/session"
 	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
@@ -29,6 +32,7 @@ func reportCommand(args []string, stdout, stderr io.Writer) int {
 	redact := fs.Bool("redact", false, "write a copy that is safe to share: payloads masked, hashes kept")
 	keyPath := fs.String("key", "", "trusted public key, PEM (default ~/.pansophical/keys/default.pub)")
 	decryptKey := fs.String("decrypt-key", "", decryptKeyHelp)
+	open := fs.Bool("open", false, "open the report in the system browser")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -74,6 +78,11 @@ func reportCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if !rep.Intact() {
 		errorf(stderr, "the recording failed verification; the report lists the problems at the top")
+	}
+	if *open {
+		if err := openInBrowser(dest); err != nil {
+			errorf(stderr, "report: could not open a browser: %v", err)
+		}
 	}
 	switch {
 	case !rep.Intact():
@@ -190,4 +199,34 @@ func autoReport(dir string, off bool, stderr io.Writer) {
 		return
 	}
 	errorf(stderr, "summary: %s (no prompts, outputs or tool data). Full report: pansophical report %s", filepath.Join(dir, summaryReportFile), name)
+}
+
+// browserCommand returns the system command that opens path in the default
+// browser. The path is passed as one argument, never through a shell.
+func browserCommand(goos, path string) ([]string, error) {
+	switch goos {
+	case "darwin":
+		return []string{"open", path}, nil
+	case "windows":
+		return []string{"rundll32", "url.dll,FileProtocolHandler", path}, nil
+	case "linux", "freebsd", "openbsd", "netbsd":
+		return []string{"xdg-open", path}, nil
+	}
+	return nil, fmt.Errorf("opening a browser is not supported on %s", goos)
+}
+
+func openInBrowser(path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err //nolint:wrapcheck // descriptive
+	}
+	argv, err := browserCommand(runtime.GOOS, abs)
+	if err != nil {
+		return err
+	}
+	// Scanner exception approved by Vignesh (4 Dec 2026): the command is one
+	// of the fixed openers above and the only variable is the report path the
+	// user just wrote, passed as a single argument with no shell.
+	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...) //nolint:gosec // fixed opener, report path as one argument (approved exception)
+	return cmd.Start()                                                     //nolint:wrapcheck // descriptive
 }

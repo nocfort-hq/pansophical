@@ -50,7 +50,7 @@ const usage = `usage:
                                      proxy an HTTP MCP server; prints the local URL to use
   pansophical verify [--key FILE] [--decrypt-key FILE] [--out DIR] [--json] SESSION
                                      check a recording's signatures, chain and stored bodies
-  pansophical report [--redact] [--to FILE] [--key FILE] [--decrypt-key FILE] [--out DIR] SESSION
+  pansophical report [--redact] [--to FILE] [--key FILE] [--decrypt-key FILE] [--out DIR] [--open] SESSION
                                      write a recording's HTML report; --redact makes a copy to share
   pansophical sessions [--out DIR] [--decrypt-key FILE]
                                      list recordings, newest first

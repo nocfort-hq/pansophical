@@ -2,7 +2,7 @@
 
 Status: Accepted (Vignesh, 2026-12-04)
 Date: 2026-12-04
-Amended: 2026-12-04, with Vignesh's choices: encrypted recordings get an automatic summary report (no content), and Open Sans is embedded. Amended again while building: the off switch is named `--no-report` (it covers plain recordings too), a machine with only the recording public key writes no summary, `report` exit codes follow `verify`, and `--open` waits for a decision.
+Amended: 2026-12-04, with Vignesh's choices: encrypted recordings get an automatic summary report (no content), and Open Sans is embedded. Amended again while building: the off switch is named `--no-report` (it covers plain recordings too), a machine with only the recording public key writes no summary, `report` exit codes follow `verify`, and `--open` keeps one approved gosec exception.
 
 ## Context
 
@@ -26,13 +26,13 @@ Non-goals: a server, a dashboard, a live view, search across sessions, charts of
 ### Commands
 
 ```
-pansophical report [--out DIR] [--to FILE] [--redact] [--decrypt-key FILE] SESSION
+pansophical report [--out DIR] [--to FILE] [--redact] [--decrypt-key FILE] [--open] SESSION
 ```
 
 - SESSION is a folder name in `--out` (default `~/.pansophical/sessions`, as for `verify`) or a path.
 - It reads the recording with `session.Open` (0008), runs the same verification as `pansophical verify`, and renders the report from the records, the blobs and the verify result. It never changes the recording.
 - `--to FILE` names the output. The default depends on encryption (next section).
-- `--open` (open the file in the system browser) is left out of the first version: launching `open`/`xdg-open` with a file path needs a security-scanner exception, which waits for a decision. The command prints the file's path.
+- `--open` opens the file with the system browser (`open`, `xdg-open`, or `rundll32 url.dll,FileProtocolHandler` on Windows), passing the path as one argument with no shell. Off by default, so scripts and CI never launch a browser. It needs one gosec G204 exception, approved by Vignesh on 4 Dec 2026.
 - Exit codes follow `verify`: 0 report written and the recording verifies, 1 report written but verification found problems (the report shows them at the top), 2 usage or a key problem, 3 the recording cannot be read at all.
 
 `record`, `proxy` and `mcp` write a report automatically when the session ends: the full report for plain recordings, a summary for encrypted ones (next section).
