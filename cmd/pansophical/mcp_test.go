@@ -6,7 +6,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"crypto/ed25519"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -185,7 +184,7 @@ func TestMCPUsage(t *testing.T) {
 	}
 }
 
-func testSession(t *testing.T) (*session.Session, *adr.Ed25519Signer) {
+func testSession(t *testing.T) (*session.Session, *adr.KeySigner) {
 	t.Helper()
 	_, priv, err := adr.GenerateKey(nil)
 	if err != nil {
@@ -202,6 +201,6 @@ func testSession(t *testing.T) (*session.Session, *adr.Ed25519Signer) {
 	return s, signer
 }
 
-func trusted(s *adr.Ed25519Signer) map[string]ed25519.PublicKey {
-	return map[string]ed25519.PublicKey{s.KeyID(): s.PublicKey()}
+func trusted(s *adr.KeySigner) map[string]adr.PublicKey {
+	return map[string]adr.PublicKey{s.KeyID(): s.PublicKey()}
 }

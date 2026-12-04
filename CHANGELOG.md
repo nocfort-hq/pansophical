@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Post-quantum signatures (decision note 0008): NOCFort ADR adds the hybrid algorithm `Ed25519+ML-DSA-87`, where every record carries an Ed25519 and an ML-DSA-87 signature and both must verify. A key fixes its algorithm, so a hybrid key never accepts an Ed25519-only record (new problem code `alg_key_mismatch`). `nocfort-adr keygen` makes hybrid keys by default (`--alg ed25519` for the old kind); key files hold one PEM block per half. Pansophical signs hybrid by default and adds an ML-DSA-87 half to an existing Ed25519-only default key once, printing the new key ID; a key given with `--key` is used as it is, with a warning if it is Ed25519-only. Six new test vectors. Ed25519-only chains still verify.
 - CI: fuzz tests run for 45 seconds per target on every pull request and 15 minutes each night, uploading any failing input; a licence check fails the build if a compiled-in dependency is not under Apache-2.0, BSD, MIT or ISC.
 - Decision note 0008: post-quantum signatures (hybrid Ed25519 + ML-DSA-87) and encryption at rest (HPKE with ML-KEM-1024 + P-384), accepted for v0.1.
 - `record` now runs the model proxy in its own process and restarts it on the same port if it dies, so a crash or `kill -9` of the proxy no longer cuts the agent off (on Linux and macOS, calls made during the restart wait instead of failing). Calls in progress when it died are recorded as a gap. The recorder's queue is also capped at 512 MiB of bodies. Decision note 0007.

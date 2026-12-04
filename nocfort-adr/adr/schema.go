@@ -111,6 +111,21 @@ func pattern(re *regexp.Regexp, what string) rule {
 	}
 }
 
+// b64url accepts base64url without padding of exactly one of the given
+// lengths, in characters.
+func b64url(what string, lengths ...int) rule {
+	return func(path string, v any) error {
+		s, ok := v.(string)
+		if !ok {
+			return fmt.Errorf("%s: must be a string", path)
+		}
+		if !slices.Contains(lengths, len(s)) || !b64urlRe.MatchString(s) {
+			return fmt.Errorf("%s: must be %s", path, what)
+		}
+		return nil
+	}
+}
+
 func enum(values ...string) rule {
 	return func(path string, v any) error {
 		s, ok := v.(string)
@@ -152,9 +167,8 @@ var (
 	chainIDRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
 	kidRe     = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 	typeRe    = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)*$`)
-	sigRe     = regexp.MustCompile(`^[A-Za-z0-9_-]{86}$`)
+	b64urlRe  = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
 	tsRe      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$`)
-	pubKeyRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 )
 
 func timestamp() rule {
@@ -190,7 +204,7 @@ var (
 	keyInfoRule  = object(
 		req("kid", pattern(kidRe, "1-128 characters from [A-Za-z0-9._:-]")),
 		req("alg", str(1, 32)),
-		req("public_key", pattern(pubKeyRe, "a 32-byte key in base64url without padding")),
+		req("public_key", b64url("an Ed25519 (32-byte) or hybrid (2,624-byte) key in base64url without padding", 43, 3499)),
 	)
 )
 
@@ -253,7 +267,7 @@ var recordFields = []field{
 	req("alg", str(1, 32)),
 	req("kid", pattern(kidRe, "1-128 characters from [A-Za-z0-9._:-]")),
 	req("hash", hashStr),
-	req("sig", pattern(sigRe, "a 64-byte signature in base64url without padding")),
+	req("sig", b64url("an Ed25519 (64-byte) or hybrid (4,691-byte) signature in base64url without padding", 86, 6255)),
 }
 
 var recordRule = object(recordFields...)

@@ -188,26 +188,34 @@ func record(args []string, stderr io.Writer) int {
 	return code
 }
 
-func loadSigner(keyPath string, stderr io.Writer) (*adr.Ed25519Signer, error) {
+func loadSigner(keyPath string, stderr io.Writer) (*adr.KeySigner, error) {
 	if keyPath != "" {
+		// A key given with --key is used as it is: its public key may
+		// already be with auditors (decision note 0008).
 		priv, err := adr.ReadPrivateKeyFile(keyPath)
 		if err != nil {
 			return nil, fmt.Errorf("signing key: %w", err)
 		}
-		return adr.NewEd25519Signer(priv) //nolint:wrapcheck // adr errors are prefixed
+		if priv.MLDSA == nil {
+			errorf(stderr, "warning: %s is an Ed25519-only key, so this recording is not post-quantum signed; make a hybrid key with `nocfort-adr keygen`", keyPath)
+		}
+		return adr.NewSigner(priv) //nolint:wrapcheck // adr errors are prefixed
 	}
 	privPath, pubPath, err := session.DefaultKeyPaths()
 	if err != nil {
 		return nil, err //nolint:wrapcheck // already descriptive
 	}
-	priv, created, err := session.LoadOrCreateKey(privPath, pubPath)
+	priv, change, err := session.LoadOrCreateKey(privPath, pubPath)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // already descriptive
 	}
-	if created {
+	switch change {
+	case session.KeyCreated:
 		errorf(stderr, "created signing key %s (public key %s)", privPath, pubPath)
+	case session.KeyUpgraded:
+		errorf(stderr, "added a post-quantum ML-DSA-87 half to signing key %s; its key ID is now %s, so share the new %s with anyone who verifies your recordings", privPath, priv.Public().KeyID(), pubPath)
 	}
-	return adr.NewEd25519Signer(priv) //nolint:wrapcheck // adr errors are prefixed
+	return adr.NewSigner(priv) //nolint:wrapcheck // adr errors are prefixed
 }
 
 type upstreams struct {

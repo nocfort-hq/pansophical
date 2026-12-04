@@ -28,6 +28,7 @@ import (
 
 	"github.com/nocfort-hq/pansophical/internal/recorder"
 	"github.com/nocfort-hq/pansophical/internal/session"
+	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
 )
 
 // Fake credentials, built at run time so secret scanners do not flag them.
@@ -250,6 +251,13 @@ func TestRecordEndToEnd(t *testing.T) {
 		t.Fatalf("verify = %d:\n%s%s", code, vout.String(), stderr.String())
 	}
 
+	// Records are post-quantum signed by default (decision note 0008).
+	parts, _ := session.PartFiles(in.Dir)
+	first, _ := os.ReadFile(parts[0])
+	if !bytes.Contains(first, []byte(`"alg":"`+adr.AlgHybrid+`"`)) || !bytes.Contains(first, []byte(`"kid":"hybrid:`)) {
+		t.Errorf("first part is not hybrid-signed: %.300s", first)
+	}
+
 	// sessions lists it.
 	var sout bytes.Buffer
 	if code := run([]string{"sessions", "--out", out}, &sout, &stderr); code != exitOK || !strings.Contains(sout.String(), in.Name) {
@@ -372,4 +380,27 @@ func mustURL(t *testing.T, s string) *url.URL {
 		t.Fatal(err)
 	}
 	return u
+}
+
+func TestLoadSignerWarnsAboutEd25519OnlyKey(t *testing.T) {
+	dir := t.TempDir()
+	_, ed, err := adr.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "team.key")
+	if err := adr.WriteKeyPair(key, filepath.Join(dir, "team.pub"), adr.PrivateKey{Ed25519: ed}); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	s, err := loadSigner(key, &stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Alg() != adr.AlgEd25519 || !strings.Contains(stderr.String(), "not post-quantum signed") {
+		t.Fatalf("alg %s, stderr %q", s.Alg(), stderr.String())
+	}
+	if after, _ := adr.ReadPrivateKeyFile(key); after.MLDSA != nil {
+		t.Fatal("a key given with --key was changed")
+	}
 }

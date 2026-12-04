@@ -21,7 +21,7 @@ import (
 	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
 )
 
-func newSession(t *testing.T) (*session.Session, *adr.Ed25519Signer) {
+func newSession(t *testing.T) (*session.Session, *adr.KeySigner) {
 	t.Helper()
 	signer, err := adr.NewEd25519Signer(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32)))
 	if err != nil {
@@ -34,13 +34,13 @@ func newSession(t *testing.T) (*session.Session, *adr.Ed25519Signer) {
 	return s, signer
 }
 
-func readRecords(t *testing.T, s *session.Session, signer *adr.Ed25519Signer) []adr.Record {
+func readRecords(t *testing.T, s *session.Session, signer *adr.KeySigner) []adr.Record {
 	t.Helper()
 	parts, err := session.PartFiles(s.Dir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := adr.VerifyFiles(parts, adr.VerifyOptions{TrustedKeys: map[string]ed25519.PublicKey{signer.KeyID(): signer.PublicKey()}})
+	rep, err := adr.VerifyFiles(parts, adr.VerifyOptions{TrustedKeys: map[string]adr.PublicKey{signer.KeyID(): signer.PublicKey()}})
 	if err != nil || !rep.Intact() {
 		t.Fatalf("verify: %v %+v", err, rep)
 	}
@@ -202,7 +202,7 @@ func TestQueueFullBecomesGap(t *testing.T) {
 		t.Errorf("stats = %+v", stats)
 	}
 	parts, _ := session.PartFiles(s.Dir())
-	rep, _ := adr.VerifyFiles(parts, adr.VerifyOptions{TrustedKeys: map[string]ed25519.PublicKey{signer.KeyID(): signer.PublicKey()}})
+	rep, _ := adr.VerifyFiles(parts, adr.VerifyOptions{TrustedKeys: map[string]adr.PublicKey{signer.KeyID(): signer.PublicKey()}})
 	if len(rep.Gaps) != 1 || rep.Gaps[0].Dropped != 5 {
 		t.Errorf("gaps = %+v", rep.Gaps)
 	}

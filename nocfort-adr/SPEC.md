@@ -1,6 +1,6 @@
 # NOCFort ADR v0.1 (draft)
 
-**NOCFort ADR** (agent decision record) is an open format for tamper-evident, signed records of what an AI agent did and what was decided about it. Anyone can check a file offline with `nocfort-adr verify` and a public key. The format needs no NOCFort account, key or network call.
+**NOCFort ADR** (agent decision record) is an open format for tamper-evident, signed records of what an AI agent did and what was decided about it. Anyone can check a file offline with `nocfort-adr verify` and a public key. Records can be signed with Ed25519 alone, or with Ed25519 and the post-quantum ML-DSA-87 together (hybrid), so recordings kept for years stay trustworthy if large quantum computers arrive. The format needs no NOCFort account, key or network call.
 
 Status: **draft**. The version string is `nocfort-adr/0.1`. It may change until the format is frozen; a breaking change gets a new version string and verifiers reject versions they do not know.
 
@@ -40,7 +40,7 @@ A **chain** is the ordered sequence of records one writer produced for one sessi
 | `type` | string | 1-128 characters from `[a-z0-9._-]`, dot-namespaced. `adr.*` is reserved for this spec; producers use their own prefix (for example `pansophical.model_call`, `guard.decision`) |
 | `producer` | object | `name` (string, required, 1-64 chars) and `version` (string, required, 1-64 chars) |
 | `prev_hash` | string | `sha256:` + 64 lowercase hex characters |
-| `alg` | string | `"Ed25519"`. Later versions add more (for example ML-DSA) |
+| `alg` | string | `"Ed25519"` or `"Ed25519+ML-DSA-87"` (hybrid), see section 4 |
 | `kid` | string | Key ID, 1-128 characters from `[A-Za-z0-9._:-]` |
 | `hash` | string | See section 4 |
 | `sig` | string | See section 4 |
@@ -70,7 +70,7 @@ A "hash string" is `sha256:` + 64 lowercase hex characters.
 
 | Type | Body |
 | --- | --- |
-| `adr.chain.start` | `keys` (required): array of `{ "kid", "alg", "public_key" }`, where `public_key` is the raw 32-byte Ed25519 key in base64url without padding. Lists the keys that sign this chain |
+| `adr.chain.start` | `keys` (required): array of `{ "kid", "alg", "public_key" }`, where `public_key` is base64url without padding of the raw key: for `Ed25519` the 32-byte Ed25519 key; for `Ed25519+ML-DSA-87` the 32-byte Ed25519 key followed by the 2,592-byte ML-DSA-87 key (FIPS 204 encoding). Lists the keys that sign this chain |
 | `adr.chain.part` | `part` (required, integer ≥ 1, the part number) and `keys` as above |
 | `adr.chain.end` | `records` (required, integer: total records in the chain including this one, so `seq + 1`), `reason` (required: `completed`, `ended_unexpectedly`, or a producer string) |
 | `adr.gap` | `start`, `end` (required, time strings), `dropped` (required, integer ≥ 0), `reason` (required, string). Says that recording was incomplete for that period |
@@ -81,15 +81,18 @@ A "hash string" is `sha256:` + 64 lowercase hex characters.
 2. Serialise the rest with the JSON Canonicalization Scheme (RFC 8785).
 3. `hash` = `"sha256:"` + lowercase hex of SHA-256 over those bytes.
 4. The signing input is the 19 ASCII bytes `NOCFORT-ADR-SIG-v0` followed by a line feed (`\n`), then the 32 raw bytes of the SHA-256 digest.
-5. `sig` = base64url without padding (RFC 4648 section 5) of the Ed25519 signature (RFC 8032) over the signing input.
+5. `sig` = base64url without padding (RFC 4648 section 5) of the signature over the signing input:
+   - `Ed25519`: the 64-byte Ed25519 signature (RFC 8032).
+   - `Ed25519+ML-DSA-87`: the 64-byte Ed25519 signature followed by the 4,627-byte ML-DSA-87 signature (FIPS 204, pure ML-DSA, not HashML-DSA) over the same signing input, with the context string `nocfort-adr` (11 ASCII bytes). Writers SHOULD use the hedged (randomised) variant; verifiers accept either variant. A hybrid signature is valid only if **both** parts verify.
 
 Because `alg`, `kid`, `seq` and `prev_hash` are inside the hashed content, changing any of them breaks the hash.
 
 ## 5. Keys
 
-- Private keys: PKCS#8, PEM type `PRIVATE KEY`. Store with owner-only permissions. Never put a private key in a record.
-- Public keys: PKIX, PEM type `PUBLIC KEY`.
-- Default key ID: `ed25519:` + lowercase hex of the first 16 bytes of SHA-256 over the raw 32-byte public key.
+- Private keys: PKCS#8, PEM type `PRIVATE KEY`. A hybrid key file holds two blocks: the Ed25519 key, then the ML-DSA-87 key. Store with owner-only permissions. Never put a private key in a record.
+- Public keys: PKIX, PEM type `PUBLIC KEY`; a hybrid key file holds two blocks in the same order.
+- Default key ID: for Ed25519, `ed25519:` + lowercase hex of the first 16 bytes of SHA-256 over the raw 32-byte public key. For hybrid, `hybrid:` + lowercase hex of the first 16 bytes of SHA-256 over the raw hybrid public key (the 32-byte Ed25519 key followed by the ML-DSA-87 key).
+- **A key fixes its algorithm.** An Ed25519 key verifies only `Ed25519` records, and a hybrid key only `Ed25519+ML-DSA-87` records. A hybrid key never accepts an Ed25519-only signature, even from its own Ed25519 half, so someone who can forge Ed25519 cannot strip the ML-DSA part and relabel the record.
 
 ## 6. Verification
 
@@ -97,7 +100,7 @@ A verifier MUST check, for every record in order:
 
 1. The line follows section 1 and the record follows section 3 (types, required fields, no unknown members).
 2. `hash` equals the recomputed hash.
-3. `alg` is supported, `kid` names a trusted key, and `sig` is a valid signature by that key over the signing input built from the record's `hash` value (section 4). Together with check 2 this binds the signature to the content.
+3. `alg` is supported, `kid` names a trusted key, `alg` equals that key's algorithm (section 5), and `sig` is a valid signature by that key over the signing input built from the record's `hash` value (section 4). Together with check 2 this binds the signature to the content.
 4. `chain_id` matches the chain, `seq` is the previous `seq` + 1, and `prev_hash` equals the previous `hash`.
 5. Reserved types appear only where section 2 allows, and nothing follows `adr.chain.end`.
 

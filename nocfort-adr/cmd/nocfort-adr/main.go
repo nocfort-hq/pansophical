@@ -4,7 +4,7 @@
 // Command nocfort-adr creates signing keys for, and verifies, NOCFort ADR
 // record chains. It works fully offline.
 //
-//	nocfort-adr keygen [--out NAME]
+//	nocfort-adr keygen [--out NAME] [--alg hybrid|ed25519]
 //	nocfort-adr verify [--key FILE]... [--json] [--max-line-bytes N] FILE...
 //
 // verify exit codes: 0 intact, sealed and signed by a trusted key; 1 tampered
@@ -13,7 +13,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
@@ -37,7 +36,9 @@ const (
 )
 
 const usage = `usage:
-  nocfort-adr keygen [--out NAME]     write NAME.key (private, 0600) and NAME.pub
+  nocfort-adr keygen [--out NAME] [--alg hybrid|ed25519]
+                                      write NAME.key (private, 0600) and NAME.pub;
+                                      hybrid (default) adds a post-quantum ML-DSA-87 key
   nocfort-adr verify [--key FILE]... [--json] FILE...
                                       verify a chain; give parts in order
   nocfort-adr version
@@ -75,11 +76,18 @@ func keygen(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("keygen", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	out := fs.String("out", "nocfort-adr", "base name for NAME.key and NAME.pub")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+	alg := fs.String("alg", "hybrid", "hybrid (Ed25519 + ML-DSA-87, post-quantum) or ed25519")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || (*alg != "hybrid" && *alg != "ed25519") {
 		_, _ = fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	pub, priv, err := adr.GenerateKey(rand.Reader)
+	var priv adr.PrivateKey
+	var err error
+	if *alg == "hybrid" {
+		priv, err = adr.GenerateHybridKey()
+	} else {
+		_, priv.Ed25519, err = adr.GenerateKey(rand.Reader)
+	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "nocfort-adr:", err)
 		return exitUsage
@@ -88,7 +96,7 @@ func keygen(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "nocfort-adr:", err)
 		return exitUsage
 	}
-	_, err = fmt.Fprintf(stdout, "wrote %s.key (keep private) and %s.pub\nkey id: %s\n", *out, *out, adr.KeyID(pub))
+	_, err = fmt.Fprintf(stdout, "wrote %s.key (keep private) and %s.pub\nkey id: %s\n", *out, *out, priv.Public().KeyID())
 	if err != nil {
 		return exitUsage
 	}
@@ -115,14 +123,14 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprint(stderr, "nocfort-adr verify: give at least one file\n"+usage)
 		return exitUsage
 	}
-	trusted := map[string]ed25519.PublicKey{}
+	trusted := map[string]adr.PublicKey{}
 	for _, path := range keys {
 		pub, err := adr.ReadPublicKeyFile(path)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "nocfort-adr:", err)
 			return exitUsage
 		}
-		trusted[adr.KeyID(pub)] = pub
+		trusted[pub.KeyID()] = pub
 	}
 	rep, err := adr.VerifyFiles(fs.Args(), adr.VerifyOptions{TrustedKeys: trusted, MaxLineBytes: *maxLine})
 	if err != nil {

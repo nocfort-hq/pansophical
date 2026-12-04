@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package adr writes and verifies NOCFort ADR (agent decision record) chains:
-// JSON Lines files of hash-chained, Ed25519-signed records. The format is
+// JSON Lines files of hash-chained records signed with Ed25519, or with
+// Ed25519 and ML-DSA-87 together (hybrid). The format is
 // specified in nocfort-adr/SPEC.md. The package uses only the Go standard
 // library and makes no network calls.
 package adr
@@ -15,8 +16,14 @@ import (
 // Version is the format version written to, and accepted from, the "v" field.
 const Version = "nocfort-adr/0.1"
 
-// AlgEd25519 is the only signature algorithm in v0.1.
-const AlgEd25519 = "Ed25519"
+// Signature algorithms (SPEC section 4).
+const (
+	// AlgEd25519 is an Ed25519 signature alone.
+	AlgEd25519 = "Ed25519"
+	// AlgHybrid is an Ed25519 signature followed by an ML-DSA-87 signature
+	// over the same input; both must verify.
+	AlgHybrid = "Ed25519+ML-DSA-87"
+)
 
 // ZeroHash is the prev_hash of the first record in a chain.
 var ZeroHash = "sha256:" + strings.Repeat("0", 64)

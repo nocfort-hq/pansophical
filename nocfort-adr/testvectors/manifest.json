@@ -10,6 +10,11 @@
       "file": "other-key.pub",
       "kid": "ed25519:030aae4d8046191590638f1ba49e72c0",
       "seed_text": "nocfort-adr test vector key 2 (public; never use for real records)"
+    },
+    {
+      "file": "hybrid-key.pub",
+      "kid": "hybrid:5287910507cb914c9b4ec87864954315",
+      "seed_text": "nocfort-adr test vector hybrid key 3 (public; never use for real records)"
     }
   ],
   "clock": "records are written at 2026-12-01T10:00:00Z plus 1.5 s per record; random bits come from ChaCha8 (Go math/rand/v2) seeded with \"nocfort\" padded with zero bytes to 32",
@@ -364,10 +369,108 @@
       "warnings": [
         "gap"
       ]
+    },
+    {
+      "name": "hybrid-valid",
+      "description": "the valid chain signed with a hybrid Ed25519 + ML-DSA-87 key",
+      "files": [
+        "hybrid-valid.jsonl"
+      ],
+      "trusted_keys": [
+        "hybrid-key.pub"
+      ],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "hybrid-no-trusted-key",
+      "description": "the hybrid chain checked without --key",
+      "files": [
+        "hybrid-valid.jsonl"
+      ],
+      "trusted_keys": [],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "gap",
+        "keys_from_file"
+      ]
+    },
+    {
+      "name": "hybrid-ed25519-half-bad",
+      "description": "one bit of a record's Ed25519 half flipped; its ML-DSA half still verifies",
+      "files": [
+        "hybrid-ed25519-half-bad.jsonl"
+      ],
+      "trusted_keys": [
+        "hybrid-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "bad_signature"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "hybrid-mldsa-half-bad",
+      "description": "one bit of a record's ML-DSA half flipped; its Ed25519 half still verifies",
+      "files": [
+        "hybrid-mldsa-half-bad.jsonl"
+      ],
+      "trusted_keys": [
+        "hybrid-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "bad_signature"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "hybrid-downgraded",
+      "description": "the end record relabelled Ed25519, rehashed and signed with the Ed25519 half alone",
+      "files": [
+        "hybrid-downgraded.jsonl"
+      ],
+      "trusted_keys": [
+        "hybrid-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "alg_key_mismatch"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "hybrid-against-ed25519-key",
+      "description": "the hybrid chain checked against an Ed25519-only key",
+      "files": [
+        "hybrid-valid.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "unknown_key"
+      ],
+      "warnings": [
+        "gap"
+      ]
     }
   ],
   "comments": [
     "Each key's private seed is SHA-256 of its seed_text (ASCII). These keys are public test keys: never use them for real records.",
+    "The hybrid key's ML-DSA-87 seed is SHA-256 of its seed_text followed by \" ml-dsa\"; its ML-DSA signatures use the deterministic variant (FIPS 204) so the files are reproducible. Writers normally use the hedged variant, which verifies the same way.",
     "expect: verified = intact, sealed, trusted signer, no warnings (exit 0); warnings = intact with warnings (exit 3); invalid = problems found (exit 1).",
     "problems and warnings list the distinct codes a conforming verifier reports."
   ]
