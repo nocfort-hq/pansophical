@@ -57,6 +57,9 @@ type Options struct {
 	// EncryptTo, when set, encrypts every part and blob to this recording
 	// key. Only the public key is needed to write.
 	EncryptTo *vault.PublicKey
+	// WrapPart, when set, wraps the writes to each part file. Tests use it
+	// to stand in for a full or slow disk (decision note 0010).
+	WrapPart func(io.Writer) io.Writer
 	// Clock defaults to time.Now; Rand defaults to crypto/rand.
 	Clock func() time.Time
 	Rand  io.Reader
@@ -209,12 +212,16 @@ func (s *Session) openPart() error {
 	// end of the part, and nothing may follow them on the same line.
 	// Encrypted, each record is one frame and the vault's PartWriter
 	// retires itself; plain, plainWriter does the same.
+	var dst vault.File = f
+	if s.opts.WrapPart != nil {
+		dst = wrappedFile{Writer: s.opts.WrapPart(f), f: f}
+	}
 	var w io.Writer
 	if s.sk == nil {
-		s.plain = &plainWriter{w: f}
+		s.plain = &plainWriter{w: dst}
 		w = s.plain
 	} else {
-		pw, err := vault.NewPartWriter(f, s.sk, filepath.Base(p))
+		pw, err := vault.NewPartWriter(dst, s.sk, filepath.Base(p))
 		if err != nil {
 			return errors.Join(fmt.Errorf("session: %w", err), f.Close(), os.Remove(p))
 		}
@@ -388,6 +395,16 @@ func (s *Session) PutBlob(role, mediaType string, data []byte) (adr.Blob, error)
 		return adr.Blob{}, errors.Join(fmt.Errorf("session: store blob: %w", err), os.Remove(tmp.Name()))
 	}
 	return ref, nil
+}
+
+// wrappedFile is a part file whose writes go through Options.WrapPart.
+type wrappedFile struct {
+	io.Writer
+	f *os.File
+}
+
+func (w wrappedFile) Truncate(size int64) error {
+	return w.f.Truncate(size) //nolint:wrapcheck // the vault adds context
 }
 
 type countingWriter struct {

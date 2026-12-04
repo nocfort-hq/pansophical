@@ -49,6 +49,9 @@ const DefaultQueueSize = 1024
 // process that records cannot run out of memory (decision 0007).
 const DefaultQueueBytes = 512 << 20
 
+// DefaultRetryEvery is the default Options.RetryEvery.
+const DefaultRetryEvery = time.Second
+
 // maxDecodedBytes caps decompressed bodies.
 const maxDecodedBytes = 64 << 20
 
@@ -69,6 +72,11 @@ type Options struct {
 	QueueBytes int64
 	// Clock defaults to time.Now.
 	Clock func() time.Time
+	// RetryEvery is how often, while records are being lost, the recorder
+	// tries to write the pending gap without waiting for the next call, so
+	// --require-record lets calls through again soon after the disk has
+	// room. It defaults to DefaultRetryEvery.
+	RetryEvery time.Duration
 	// IdentityHeaders are request headers whose value names who the call
 	// was made for, as reported by the app (decision 0006). Credential
 	// headers must be refused before they get here.
@@ -81,7 +89,7 @@ type Stats struct {
 	ToolCalls    int64
 	Spans        int64 // GenAI spans recorded
 	SpansSkipped int64 // spans that are not GenAI work, counted only
-	Dropped      int64 // model calls and spans lost (written as gaps)
+	Dropped      int64 // model calls and spans lost, including copies that could not be written (gaps)
 }
 
 // Health is the recorder's state right now, for /healthz.
@@ -116,7 +124,8 @@ type Recorder struct {
 
 	dropped      atomic.Int64
 	queuedBytes  atomic.Int64
-	totalDropped atomic.Int64
+	totalDropped atomic.Int64 // lost and written in a queue-full or reported gap
+	totalFailed  atomic.Int64 // lost because they could not be written
 	dropMu       sync.Mutex
 	dropStart    time.Time
 
@@ -143,6 +152,9 @@ func New(store Store, opts Options) *Recorder {
 	}
 	if opts.Clock == nil {
 		opts.Clock = time.Now
+	}
+	if opts.RetryEvery <= 0 {
+		opts.RetryEvery = DefaultRetryEvery
 	}
 	opts.Actor.Verified = false
 	r := &Recorder{
@@ -216,7 +228,7 @@ func (r *Recorder) Close() Stats {
 	<-r.done
 	return Stats{
 		ModelCalls: r.modelCalls.Load(), ToolCalls: r.toolCalls.Load(),
-		Spans: r.spans.Load(), SpansSkipped: r.spansSkipped.Load(), Dropped: r.totalDropped.Load(),
+		Spans: r.spans.Load(), SpansSkipped: r.spansSkipped.Load(), Dropped: r.totalDropped.Load() + r.totalFailed.Load(),
 	}
 }
 
@@ -224,30 +236,50 @@ func (r *Recorder) Close() Stats {
 // call at any time.
 func (r *Recorder) Health() Health {
 	pending := r.dropped.Load()
-	return Health{Degraded: pending > 0 || r.failing.Load(), Dropped: r.totalDropped.Load() + pending}
+	return Health{Degraded: pending > 0 || r.failing.Load(), Dropped: r.totalDropped.Load() + r.totalFailed.Load() + pending}
 }
 
 func (r *Recorder) run() {
 	defer close(r.done)
-	for j := range r.queue {
-		r.queuedBytes.Add(-j.size)
-		r.writeDropGap()
-		switch {
-		case j.gap != nil:
-			r.handleSafely(j.gap.start, j.gap.n, func() error {
-				r.totalDropped.Add(j.gap.n)
-				return r.store.Gap(j.gap.start, r.opts.Clock(), j.gap.n, truncate(clean(j.gap.reason), 1000))
-			})
-		case j.ex != nil:
-			r.handleSafely(j.ex.Start, 1, func() error { return r.handle(j.ex) })
-		case j.refused != nil:
-			r.handleSafely(j.refused.Start, 1, func() error { return r.writeRefused(j.refused) })
-		default:
-			r.handleSafely(j.spans.Received, int64(j.spans.Spans), func() error { return r.handleSpans(j.spans) })
+	retry := time.NewTicker(r.opts.RetryEvery)
+	defer retry.Stop()
+	for {
+		select {
+		case j, ok := <-r.queue:
+			if !ok {
+				r.writeDropGap()
+				r.writeFailGap()
+				return
+			}
+			r.process(j)
+		case <-retry.C:
+			// Nothing may arrive while --require-record refuses calls, so
+			// try the pending gaps here too.
+			r.writeDropGap()
+			r.writeFailGap()
 		}
 	}
+}
+
+func (r *Recorder) process(j job) {
+	r.queuedBytes.Add(-j.size)
 	r.writeDropGap()
-	r.writeFailGap()
+	switch {
+	case j.gap != nil:
+		r.handleSafely(j.gap.start, j.gap.n, func() error {
+			if err := r.store.Gap(j.gap.start, r.opts.Clock(), j.gap.n, truncate(clean(j.gap.reason), 1000)); err != nil {
+				return err //nolint:wrapcheck // session errors are already prefixed
+			}
+			r.totalDropped.Add(j.gap.n)
+			return nil
+		})
+	case j.ex != nil:
+		r.handleSafely(j.ex.Start, 1, func() error { return r.handle(j.ex) })
+	case j.refused != nil:
+		r.handleSafely(j.refused.Start, 1, func() error { return r.writeRefused(j.refused) })
+	default:
+		r.handleSafely(j.spans.Received, int64(j.spans.Spans), func() error { return r.handleSpans(j.spans) })
+	}
 }
 
 func (r *Recorder) writeDropGap() {
@@ -258,10 +290,11 @@ func (r *Recorder) writeDropGap() {
 	if n == 0 {
 		return
 	}
-	r.totalDropped.Add(n)
 	if err := r.store.Gap(start, r.opts.Clock(), n, "recorder queue full: model calls or spans dropped"); err != nil {
 		r.noteFailure(start, n, err)
+		return
 	}
+	r.totalDropped.Add(n)
 }
 
 // handleSafely records one job; a panic in a parser becomes a gap.
@@ -316,6 +349,7 @@ func (r *Recorder) noteFailure(start time.Time, n int64, err error) {
 		r.failReason = err.Error()
 	}
 	r.failed += n
+	r.totalFailed.Add(n)
 	r.failing.Store(true)
 }
 

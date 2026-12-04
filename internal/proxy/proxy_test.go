@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -361,4 +362,56 @@ func TestGateRefuses(t *testing.T) {
 		t.Fatalf("open gate = %d, hits %d", resp.StatusCode, hits.Load())
 	}
 	_ = s.next(t)
+}
+
+// An upstream may answer before it has read the whole request; the rest of
+// the body must still reach it. Go's server would otherwise close the
+// request body once the reply starts, which also cut off streamed replies
+// on reused connections under load.
+func TestFullDuplex(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = http.NewResponseController(w).EnableFullDuplex()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: start\n\n")
+		w.(http.Flusher).Flush()
+		body, err := io.ReadAll(r.Body)
+		_, _ = fmt.Fprintf(w, "data: got %d bytes, err %v\n\n", len(body), err)
+	}))
+	defer up.Close()
+	u, _ := url.Parse(up.URL)
+	h, err := New(Options{Single: &Route{Provider: "anthropic", Upstream: u}, Sink: func(*Exchange) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	px := httptest.NewServer(h)
+	defer px.Close()
+
+	pr, pw := io.Pipe()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, px.URL+"/v1/messages", pr)
+	req.ContentLength = 10
+	started := make(chan struct{})
+	go func() {
+		_, _ = pw.Write([]byte("01234"))
+		select {
+		case <-started: // the second half goes only after the reply has begun
+			_, _ = pw.Write([]byte("56789"))
+			_ = pw.Close()
+		case <-ctx.Done():
+			_ = pw.CloseWithError(ctx.Err())
+		}
+	}()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		up.CloseClientConnections()
+		px.CloseClientConnections()
+		t.Fatalf("no reply while the request body was still being sent: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	close(started)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || !strings.Contains(string(body), "got 10 bytes, err <nil>") {
+		t.Errorf("reply = %q, %v", body, err)
+	}
 }

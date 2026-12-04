@@ -43,6 +43,7 @@ Recordings are signed with two signatures (Ed25519 and the post-quantum ML-DSA-8
 - Block or change your agent's actions. It only observes.
 - Send data anywhere. No telemetry, no update check, no account, no NOCFort server.
 - Run a server or dashboard.
+- Get in your agent's way. A full or slow disk costs copies, which the recording marks as a gap, never calls (unless you ask for that with `--require-record`). Added latency is measured on every pull request, and CI fails above 20 ms p99; the target, checked on a quiet machine before each release with `scripts/bench.sh`, is 5 ms.
 
 ## Install
 

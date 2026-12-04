@@ -59,6 +59,50 @@ jobs:
           CGO_ENABLED: "0"
         run: go build -trimpath -o "${RUNNER_TEMP}/pansophical" ./cmd/pansophical
 
+  # A real full disk (decision note 0010, section 6): a 4 MiB tmpfs as the
+  # recordings folder, filled while the agent keeps calling.
+  disk-full:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Mount a 4 MiB tmpfs
+        run: |
+          mnt="${RUNNER_TEMP}/full"
+          mkdir -p "$mnt"
+          sudo mount -t tmpfs -o size=4m,mode=0700 tmpfs "$mnt"
+          sudo chown "$(id -u):$(id -g)" "$mnt"
+          echo "PANSOPHICAL_TMPFS=$mnt" >> "$GITHUB_ENV"
+      - name: Full disk test
+        run: go test -count=1 -run '^TestDiskFullTmpfs$' -v ./cmd/pansophical
+
+  # The overhead budget (decision note 0010, section 7): fails above 20 ms
+  # p99 added latency or 256 MiB peak memory. No race detector, which
+  # would measure itself.
+  overhead:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Overhead benchmark
+        env:
+          PANSOPHICAL_BENCH: "1"
+        run: go test -count=1 -run '^TestOverheadBudget$' -v ./cmd/pansophical
+
   # The HTML report in a real browser (decision note 0009): no requests, no
   # console or CSP errors, filters work, works without JavaScript, and a
   # 10,000-event report loads in under 2 seconds.

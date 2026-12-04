@@ -42,8 +42,11 @@ func TestMain(m *testing.M) {
 		// record starts its own executable as the forwarder (decision 0007).
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 	}
-	if os.Getenv("PANSOPHICAL_TEST_AGENT") == "1" {
+	switch os.Getenv("PANSOPHICAL_TEST_AGENT") {
+	case "1":
 		os.Exit(fakeAgent())
+	case "bench":
+		os.Exit(benchAgent())
 	}
 	if os.Getenv("PANSOPHICAL_TEST_QUIET_CHILD") == "1" {
 		os.Exit(0) // a child that makes no calls
