@@ -59,13 +59,15 @@ type sessionFlags struct {
 
 // encryptFlags choose how recordings are encrypted (decision note 0008).
 type encryptFlags struct {
-	to  string
-	off bool
+	to       string
+	off      bool
+	noReport bool
 }
 
 func (e *encryptFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&e.to, "encrypt-to", "", "recording public key to encrypt to, PEM (default $PANSOPHICAL_ENCRYPT_TO or ~/.pansophical/keys/recording.pub, created on first use)")
 	fs.BoolVar(&e.off, "no-encrypt", false, "write the recording unencrypted")
+	fs.BoolVar(&e.noReport, "no-report", false, "write no report when the recording ends (by default: report.html, or summary.html for an encrypted recording)")
 }
 
 // publicKey returns the key to encrypt to, or nil for --no-encrypt.
@@ -245,6 +247,9 @@ func record(args []string, stderr io.Writer) int {
 		stats.ModelCalls, stats.ToolCalls, stats.Spans, sess.Dir())
 	if stats.Dropped > 0 {
 		errorf(stderr, "warning: %d model call(s) or span(s) could not be recorded (marked as a gap in the recording)", stats.Dropped)
+	}
+	if closeErr == nil {
+		autoReport(sess.Dir(), f.encrypt.noReport, stderr)
 	}
 	return code
 }

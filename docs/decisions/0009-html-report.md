@@ -2,7 +2,7 @@
 
 Status: Accepted (Vignesh, 2026-12-04)
 Date: 2026-12-04
-Amended: 2026-12-04, with Vignesh's choices: encrypted recordings get an automatic summary report (no content), and Open Sans is embedded.
+Amended: 2026-12-04, with Vignesh's choices: encrypted recordings get an automatic summary report (no content), and Open Sans is embedded. Amended again while building: the off switch is named `--no-report` (it covers plain recordings too), a machine with only the recording public key writes no summary, `report` exit codes follow `verify`, and `--open` waits for a decision.
 
 ## Context
 
@@ -26,13 +26,13 @@ Non-goals: a server, a dashboard, a live view, search across sessions, charts of
 ### Commands
 
 ```
-pansophical report [--out DIR] [--to FILE] [--redact] [--decrypt-key FILE] [--open] SESSION
+pansophical report [--out DIR] [--to FILE] [--redact] [--decrypt-key FILE] SESSION
 ```
 
 - SESSION is a folder name in `--out` (default `~/.pansophical/sessions`, as for `verify`) or a path.
 - It reads the recording with `session.Open` (0008), runs the same verification as `pansophical verify`, and renders the report from the records, the blobs and the verify result. It never changes the recording.
 - `--to FILE` names the output. The default depends on encryption (next section).
-- `--open` opens the file with the system browser (`open`, `xdg-open`, `start`). Off by default, so scripts and CI never launch a browser.
+- `--open` (open the file in the system browser) is left out of the first version: launching `open`/`xdg-open` with a file path needs a security-scanner exception, which waits for a decision. The command prints the file's path.
 - Exit codes follow `verify`: 0 report written and the recording verifies, 1 report written but verification found problems (the report shows them at the top), 2 usage or a key problem, 3 the recording cannot be read at all.
 
 `record`, `proxy` and `mcp` write a report automatically when the session ends: the full report for plain recordings, a summary for encrypted ones (next section).
@@ -53,7 +53,7 @@ A full report is the recording in readable form, so writing one next to an encry
 - Tool description fingerprints are kept: they are hashes of MCP server descriptions, which are public to anyone who runs that server, not of the user's data.
 - Its banner says it is a summary, that the content stays encrypted, and gives the command for the full report.
 
-What a leaked session folder now reveals beyond 0008's list (folder name, file count and sizes): the outline of the run, meaning which models and tools were used, when, how often, and whether calls failed. Not what was said or done with the data. docs/keys.md's "What is still visible" section is updated to say so, and `--no-summary` on `record`, `proxy` and `mcp` turns the summary off for users who want nothing readable on disk.
+What a leaked session folder now reveals beyond 0008's list (folder name, file count and sizes): the outline of the run, meaning which models and tools were used, when, how often, and whether calls failed. Not what was said or done with the data. docs/keys.md's "What is still visible" section is updated to say so, and `--no-report` on `record`, `proxy` and `mcp` turns the automatic report off for users who want nothing readable on disk.
 
 ### What the report shows
 
@@ -122,7 +122,7 @@ The 10,000-event budget (open in under 2 seconds) is met with plain HTML: closed
 | A report opened from email or a shared drive | It phones home or loads remote content | `default-src 'none'`, no external URLs anywhere; Playwright fails the test on any network request |
 | A tampered recording | The report shows tampered data as genuine | The report runs `verify` first and puts problems at the top in red; rows from a part that failed verification are marked |
 | A forged report (someone edits the HTML) | A reviewer trusts an edited file | The report says it is a view, not evidence: evidence is the recording, checked with `verify`. The chain's last record hash is shown for comparison |
-| Encrypted recordings | A report leaves readable data behind | Only the summary is automatic: no content and no content hashes; the full report needs the key and an explicit command, is written outside the session folder, with a notice; `--no-summary` writes nothing |
+| Encrypted recordings | A report leaves readable data behind | Only the summary is automatic: no content and no content hashes; the full report needs the key and an explicit command, is written outside the session folder, with a notice; `--no-report` writes nothing |
 | Sharing | Someone sends the full report | Banner on full reports, `--redact` for sharing, redaction tests prove masked values are absent |
 | The renderer itself (huge or malformed recording) | Out of memory or a hang | Size caps per body and per report, streaming read of records, fuzz test of `Render` with random records |
 
@@ -134,6 +134,8 @@ OWASP LLM mapping: LLM05 (improper output handling) is the main risk and is cove
 - **Verification fails:** the report is written with the problems at the top; exit code 1.
 - **Wrong or missing recording key:** no report; the same message as `verify` (names the key needed); exit code 2.
 - **A crashed, unsealed session:** the report shows the records up to the end and says the session ended without a closing record, until hardening (weeks 9-10) seals such sessions.
+- **Only the recording public key on this machine** (`--encrypt-to`, sidecars): no summary, since the machine cannot read the recording; a notice names the key and where to run `pansophical report`.
+- **Exit codes** follow `verify`: 0 intact and clean, 1 failed verification (the report is still written), 2 usage or key problems, 3 intact with warnings.
 - **The automatic report fails after a run:** the run's exit code is unchanged (the agent's), a warning is printed with the command to retry. A report is never a reason `record` fails.
 - **Disk full when writing:** the partial file is removed, the error names the path.
 
@@ -148,7 +150,7 @@ New command `report`. New flags only. The `report` package's API is v0 and may c
 - **Redaction:** every fake secret and every payload string from the test recording is absent from the redacted HTML; hashes and counts are present.
 - **Snapshot:** a small fixed session rendered and compared with a golden file.
 - **Playwright** (Chromium, network blocked): the page loads with zero requests, no console errors, no CSP violations; expanding a row shows the body; filters work; it works with JavaScript disabled; a 10,000-event session loads in under 2 seconds.
-- **Encryption:** after an encrypted `record`, the session folder holds `summary.html` and no `report.html`; every prompt, output, argument, result, fake secret and content hash from the test recording is absent from `summary.html`; `--no-summary` writes nothing; `report` without the key exits 2; with the key it writes outside the session folder.
+- **Encryption:** after an encrypted `record`, the session folder holds `summary.html` and no `report.html`; every prompt, output, argument, result, fake secret and content hash from the test recording is absent from `summary.html`; `--no-report` writes nothing; `report` without the key exits 2; with the key it writes outside the session folder.
 - **Command tests:** exit codes, `--to`, `--redact`, the automatic report for plain sessions, and that a report failure leaves the agent's exit code unchanged.
 - **Fuzz:** `FuzzRender` with random records and bodies, added to the Fuzz workflow.
 - **Benchmark:** rendering 10,000 events.

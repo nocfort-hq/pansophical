@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="generator" content="{{.Generator}}">
+<title>{{.Title}} · Pansophical report</title>
+<style>{{css}}</style>
+</head>
+<body>
+<header class="top">
+<img class="logo" src="{{.Logo}}" alt="" width="40" height="40">
+<div>
+<h1>{{.Title}}</h1>
+<p class="sub">Pansophical report · {{if .Full}}full copy{{else if .Redacted}}redacted copy{{else}}summary{{end}} · generated {{.Generated}}{{if .Generator}} by {{.Generator}}{{end}}</p>
+</div>
+</header>
+<main>
+{{if .Full}}<p class="banner warn">This copy contains the agent's prompts, outputs and tool data. To share it, make a redacted copy instead (<code>pansophical report --redact</code>).</p>{{end}}
+{{if .Redacted}}<p class="banner info">Redacted copy: prompts, outputs, request and response bodies, tool arguments and results, error messages and reported identities are masked. Each masked value shows its SHA-256 and length, so the holder of the recording can show that a value matches.{{if .Hint}} {{.Hint}}{{end}}</p>{{end}}
+{{if .Summary}}<p class="banner info">Summary: the timeline, models, token counts, timings, tool names, errors and gaps. The content of the run (prompts, outputs, tool data) is not in this file; it stays in the recording.{{if .Hint}} {{.Hint}}{{end}}</p>{{end}}
+
+<section aria-labelledby="h-run">
+<h2 id="h-run">Run</h2>
+<dl class="grid">{{range .Header}}<dt>{{.K}}</dt><dd>{{.V}}</dd>{{end}}</dl>
+</section>
+
+<section aria-labelledby="h-verify">
+<h2 id="h-verify">Verification</h2>
+<p class="status {{.Verify.Class}}"><strong>{{.Verify.Headline}}</strong></p>
+{{range .Verify.Lines}}<p>{{.}}</p>{{end}}
+{{if .Verify.Problems}}<h3>Problems</h3><ul class="err-list">{{range .Verify.Problems}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
+{{if .Verify.Gaps}}<h3>Gaps</h3><ul>{{range .Verify.Gaps}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{if .Verify.Warnings}}<h3>Warnings</h3><ul>{{range .Verify.Warnings}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
+{{if .Verify.LastHash}}<p class="muted">Last record hash: <code>{{.Verify.LastHash}}</code>. This page is a view of the recording, not evidence: check the recording itself with <code>pansophical verify</code> or <code>nocfort-adr verify</code>, and compare this hash.</p>{{end}}
+</section>
+
+<section aria-labelledby="h-summary">
+<h2 id="h-summary">Summary</h2>
+<dl class="grid">{{range .Counts}}<dt>{{.K}}</dt><dd>{{.V}}</dd>{{end}}</dl>
+{{if .Models}}<h3>Models</h3>
+<div class="scroll"><table><thead><tr><th>Source</th><th>Provider</th><th>Model</th><th class="n">Calls</th><th class="n">Input tokens</th><th class="n">Output tokens</th><th class="n">Errors</th></tr></thead><tbody>
+{{range .Models}}<tr><td>{{.Source}}</td><td>{{.Provider}}</td><td>{{.Model}}</td><td class="n">{{.Calls}}</td><td class="n">{{.In}}</td><td class="n">{{.Out}}</td><td class="n">{{.Errors}}</td></tr>
+{{end}}</tbody></table></div>{{end}}
+{{if .Tools}}<h3>Tools used</h3>
+<div class="scroll"><table><thead><tr><th>Source</th><th>Tool</th><th class="n">Calls</th></tr></thead><tbody>
+{{range .Tools}}<tr><td>{{.Source}}</td><td><code>{{.Name}}</code></td><td class="n">{{.Calls}}</td></tr>
+{{end}}</tbody></table></div>{{end}}
+{{if .Offered}}<h3>Tools offered to the model</h3><p>{{range $i, $t := .Offered}}{{if $i}}, {{end}}<code>{{$t}}</code>{{end}}</p>{{end}}
+{{if .Identities}}<h3>Who the calls were for</h3><p class="muted">As reported by the app, never verified.</p><ul>{{range .Identities}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{range .Notes}}<p class="muted">{{.}}</p>{{end}}
+</section>
+
+{{if .Servers}}<section aria-labelledby="h-mcp">
+<h2 id="h-mcp">MCP servers and tools</h2>
+{{range .Servers}}<h3>{{.Name}}{{if .Version}} <span class="muted">{{.Version}}</span>{{end}}</h3>
+{{if .Protocol}}<p class="muted">Protocol {{.Protocol}}</p>{{end}}
+{{if .Changed}}<p class="status warn">The tool list changed during the run.</p>{{end}}
+{{if .Tools}}<div class="scroll"><table><thead><tr><th>Tool</th><th>Description fingerprint</th></tr></thead><tbody>
+{{range .Tools}}<tr><td><code>{{.K}}</code></td><td><code class="hash">{{.V}}</code></td></tr>
+{{end}}</tbody></table></div>{{end}}
+{{end}}</section>{{end}}
+
+<section aria-labelledby="h-timeline">
+<h2 id="h-timeline">Timeline</h2>
+<p class="muted">Sources: <strong>proxy</strong> = seen on the wire; <strong>trace</strong> = reported by the app's own OpenTelemetry traces; <strong>MCP proxy</strong> = seen between the agent and an MCP server.{{if .HasUnreported}} Calls marked "not reported by the app's traces" went over the network without a matching trace.{{end}}</p>
+<div class="tools" id="controls" hidden>
+<label class="search">Search <input id="q" type="search" autocomplete="off"></label>
+<span class="kinds">{{range .Kinds}}<label><input type="checkbox" class="kind" value="{{.}}" checked> {{.}}</label> {{end}}</span>
+<button type="button" id="expand">Expand all</button> <button type="button" id="collapse">Collapse all</button>
+<span id="shown" class="muted"></span>
+</div>
+<div id="rows">
+{{range .Rows}}<details class="row {{.Class}}{{if .Problem}} problem{{end}}" id="{{.Anchor}}" data-kind="{{.Kind}}">
+<summary><span class="t">{{.Offset}}</span><span class="lbl k-{{.Kind}}">{{.Label}}</span><span class="title">{{.Title}}</span><span class="src">{{.Source}}</span>{{if .Status}}<span class="badge {{.Class}}">{{.Status}}</span>{{end}}{{if .Latency}}<span class="lat">{{.Latency}}</span>{{end}}</summary>
+<div class="detail">
+{{if .Links}}<p class="links">{{range .Links}}{{if .Anchor}}<a href="#{{.Anchor}}">{{.Label}} #{{.Anchor}}</a>{{else}}<span class="badge warn">{{.Label}}</span>{{end}} {{end}}</p>{{end}}
+<dl class="fields"><dt>time</dt><dd>{{.Time}}</dd>{{range .Fields}}<dt>{{.K}}</dt><dd>{{.V}}</dd>{{end}}<dt>record hash</dt><dd><code class="hash">{{.Hash}}</code></dd><dt>signing key</dt><dd><code>{{.KID}}</code></dd></dl>
+{{range .Bodies}}<div class="body"><p class="body-label">{{.Label}}{{if .Note}} <span class="muted">{{.Note}}</span>{{end}}</p>{{if .Text}}<pre>{{.Text}}</pre>{{end}}</div>
+{{end}}</div>
+</details>
+{{else}}<p>No records.</p>
+{{end}}</div>
+</section>
+</main>
+<footer><p class="muted">Made by Pansophical, open source (Apache-2.0). This page makes no network requests.</p></footer>
+<script>{{js}}</script>
+</body>
+</html>

@@ -1,1 +1,2 @@
 nocfort-adr/testvectors/** -text
+report/testdata/** -text
