@@ -28,3 +28,9 @@ func exitStatus(ps *os.ProcessState, waitErr error) (int, string) {
 	}
 	return ps.ExitCode(), ""
 }
+
+// interrupt stops a process. Windows cannot send Ctrl-C to one process
+// alone, so it is killed (doctor, decision note 0011).
+func interrupt(p *os.Process) error {
+	return p.Kill() //nolint:wrapcheck // the caller reports nothing
+}

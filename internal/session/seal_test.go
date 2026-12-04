@@ -273,3 +273,16 @@ func TestSealRace(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckLocking(t *testing.T) {
+	out := t.TempDir()
+	if err := CheckLocking(out); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(out); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+	if err := CheckLocking(filepath.Join(out, "missing")); err == nil {
+		t.Error("no error for a missing folder")
+	}
+}

@@ -101,3 +101,15 @@ func abandoned(dir string) bool {
 	_ = l.release(false)
 	return true
 }
+
+// CheckLocking reports whether session locks work in out (some network
+// file systems refuse them): it takes and drops a lock in a scratch folder
+// there. `pansophical doctor` uses it (decision note 0011).
+func CheckLocking(out string) error {
+	dir, err := os.MkdirTemp(out, ".lock-check-*")
+	if err != nil {
+		return fmt.Errorf("recordings folder %s: %w", out, err)
+	}
+	l, lockErr := createLock(dir, "check")
+	return errors.Join(lockErr, l.release(true), os.Remove(dir))
+}

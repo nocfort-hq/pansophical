@@ -24,6 +24,7 @@ import (
 
 	"github.com/nocfort-hq/pansophical/internal/forwarder"
 	"github.com/nocfort-hq/pansophical/internal/otel"
+	"github.com/nocfort-hq/pansophical/internal/proxy"
 	"github.com/nocfort-hq/pansophical/internal/recorder"
 	"github.com/nocfort-hq/pansophical/internal/scrub"
 	"github.com/nocfort-hq/pansophical/internal/session"
@@ -405,7 +406,16 @@ var forwarderCommand = func() ([]string, error) {
 	return []string{exe, "forward"}, nil
 }
 
-func startProxies(u upstreams, rec *recorder.Recorder, spans otel.Sink, requireRecord bool, stderr io.Writer) (*proxies, error) {
+// copySink takes the model proxy's copies: the recorder, or doctor's
+// counter (decision note 0011).
+type copySink interface {
+	Submit(ex *proxy.Exchange)
+	Lost(start time.Time, n int64, reason string)
+	Refused(ex *proxy.Exchange)
+	Health() recorder.Health
+}
+
+func startProxies(u upstreams, rec copySink, spans otel.Sink, requireRecord bool, stderr io.Writer) (*proxies, error) {
 	var secret [16]byte
 	if _, err := rand.Read(secret[:]); err != nil {
 		return nil, fmt.Errorf("proxy secret: %w", err)
@@ -452,17 +462,23 @@ func childEnv(p *proxies) []string {
 		"ANTHROPIC_BASE_URL": p.anthropicBase(),
 		"OLLAMA_HOST":        p.sup.OllamaAddr(),
 	}
-	drop := []string{}
+	var drop []string
 	if p.receiver != nil {
 		set["OTEL_EXPORTER_OTLP_ENDPOINT"] = p.otlpEndpoint()
 		set["OTEL_EXPORTER_OTLP_INSECURE"] = "true"
 		drop = append(drop, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_INSECURE")
 	}
+	return withEnv(os.Environ(), set, drop...)
+}
+
+// withEnv returns env with the variables in set replaced and those in drop
+// removed; names compare without case, as Windows does.
+func withEnv(env []string, set map[string]string, drop ...string) []string {
 	for name := range set {
 		drop = append(drop, name)
 	}
-	var env []string
-	for _, kv := range os.Environ() {
+	var out []string
+	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
 		keep := true
 		for _, name := range drop {
@@ -471,19 +487,26 @@ func childEnv(p *proxies) []string {
 			}
 		}
 		if keep {
-			env = append(env, kv)
+			out = append(out, kv)
 		}
 	}
 	for k, v := range set {
-		env = append(env, k+"="+v)
+		out = append(out, k+"="+v)
 	}
-	return env
+	return out
+}
+
+// userCommand is the user's own command, with Pansophical's stdin and
+// stderr; stdout goes to out.
+func userCommand(argv []string, env []string, out io.Writer) *exec.Cmd {
+	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...) //nolint:gosec // running the user's command is the point
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, os.Stderr
+	cmd.Env = env
+	return cmd
 }
 
 func runChild(argv []string, p *proxies, u upstreams, sess *session.Session, actor *adr.Actor) (int, error) {
-	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...) //nolint:gosec // running the user's command is the point
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.Env = childEnv(p)
+	cmd := userCommand(argv, childEnv(p), os.Stdout)
 	start := time.Now()
 	startErr := cmd.Start()
 	pid := int64(0)
