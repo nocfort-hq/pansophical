@@ -2,6 +2,7 @@
 
 Status: Proposed
 Date: 2026-12-04
+Amended: 2026-12-04, while building the first pull request: `torn_frame` was a problem, not a warning, and now becomes one; only bytes that are not a complete JSON value count as a torn line.
 
 ## Context
 
@@ -44,8 +45,8 @@ Non-goals: `doctor` (note 0011, next), release packaging and the outside trial (
 ### 3. Torn last lines are a warning, not tampering (NOCFort ADR change)
 
 - Each record is written with one `write` call ending in `\n`. A crash or full disk can still leave a final line without its `\n`.
-- **Spec change (`nocfort-adr/SPEC.md` section 6):** a verifier MUST NOT parse a part's final bytes that have no terminating `\n` as a record, and MUST warn `torn_line` with the byte count. This matches the encrypted case, which already warns `torn_frame`.
-- Why this does not weaken tamper evidence: cutting bytes off the end of a part could already remove whole records, which shows only as `unsealed` or as a broken link to the next part; a torn line removes at most one record in the same way and is reported. A complete line that fails its hash or signature is still a problem. New test vectors: torn final line (warning), torn line followed by a valid sealing part (warning, intact), garbage with no newline in the middle of a part (problem, because a later line follows it).
+- **Spec change (`nocfort-adr/SPEC.md` section 6):** a verifier MUST NOT parse a part's final bytes that have no terminating `\n` as a record, and MUST warn `torn_line` with the byte count. Only bytes that are not a complete JSON value count as torn; a complete last record without `\n` stays valid, as section 1 of the spec already allows. The encrypted case, `torn_frame`, becomes a warning the same way (it was a problem until now; an earlier draft of this note wrongly said it already was a warning).
+- Why this does not weaken tamper evidence: cutting bytes off the end of a part could already remove whole records, which shows only as `unsealed` or as a broken link to the next part; a torn line removes at most one record in the same way and is reported. A complete line that fails its hash or signature is still a problem. New test vectors: torn final line (warning), torn line followed by a valid sealing part (warning, intact), and a record written straight after torn bytes on the same line (problem: the bug in section 4).
 - NOCFort ADR is still unreleased (0.1), so this is a spec edit, not a version bump.
 
 ### 4. Plain parts are retired after a failed write (bug fix)

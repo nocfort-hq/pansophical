@@ -302,7 +302,8 @@ func (r *Recording) readSealedBlob(hash string) ([]byte, error) {
 }
 
 // Verify checks the chain with opts, then every blob it references. Damaged
-// encrypted frames and blobs are added to the report's problems. blobs is
+// encrypted frames and blobs are added to the report's problems, a torn
+// last frame to its warnings. blobs is
 // the number of blobs referenced.
 func (r *Recording) Verify(opts adr.VerifyOptions) (rep *adr.Report, blobs int, err error) {
 	datas, findings, err := r.readAll()
@@ -321,7 +322,19 @@ func (r *Recording) Verify(opts adr.VerifyOptions) (rep *adr.Report, blobs int, 
 	if err != nil {
 		return nil, 0, err //nolint:wrapcheck // names the file
 	}
-	rep.Problems = append(findings, rep.Problems...)
+	// A torn last frame is a write that stopped partway (crash, full disk),
+	// like a torn plain line (NOCFort ADR torn_line): a warning. Any other
+	// damaged frame is a problem.
+	var problems, warnings []adr.Finding
+	for _, f := range findings {
+		if f.Code == CodeTornFrame {
+			warnings = append(warnings, f)
+		} else {
+			problems = append(problems, f)
+		}
+	}
+	rep.Problems = append(problems, rep.Problems...)
+	rep.Warnings = append(warnings, rep.Warnings...)
 	refs := blobRefs(datas)
 	for _, h := range refs {
 		if _, err := r.ReadBlob(h); err != nil {

@@ -6,9 +6,11 @@ package session
 import (
 	"bytes"
 	"crypto/ed25519"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -256,5 +258,48 @@ func TestLoadOrCreateKey_upgrades_an_Ed25519_key(t *testing.T) {
 	}
 	if _, change, _ := LoadOrCreateKey(priv, pub); change != KeyLoaded {
 		t.Fatalf("second load: %v, want loaded", change)
+	}
+}
+
+// halfWriter writes half of the next write and then fails, like a disk that
+// fills up in the middle of a record.
+type halfWriter struct {
+	w    io.Writer
+	used bool
+}
+
+func (h *halfWriter) Write(p []byte) (int, error) {
+	if h.used {
+		return h.w.Write(p) //nolint:wrapcheck // test
+	}
+	h.used = true
+	n, _ := h.w.Write(p[:len(p)/2])
+	return n, syscall.ENOSPC
+}
+
+func TestPlainPartRetiredAfterTornWrite(t *testing.T) {
+	s, signer := create(t, Options{})
+	appendN(t, s, 2)
+	s.mu.Lock()
+	s.plain.w = &halfWriter{w: s.plain.w}
+	s.mu.Unlock()
+	if _, err := s.Append(adr.Event{Type: "pansophical.test", Body: map[string]int{"i": 99}}); err == nil {
+		t.Fatal("torn write reported no error")
+	}
+	// The next records must not land on the torn line.
+	appendN(t, s, 2)
+	if err := s.Close("completed"); err != nil {
+		t.Fatal(err)
+	}
+	parts, _ := PartFiles(s.Dir())
+	if len(parts) != 2 {
+		t.Fatalf("parts = %d, want 2 (the torn part retired)", len(parts))
+	}
+	rep := verifyDir(t, s.Dir(), signer)
+	if !rep.Intact() || !rep.Sealed || rep.Records != 7 { // start, 2, part, 2, end
+		t.Errorf("report = %+v", rep)
+	}
+	if len(rep.Warnings) != 1 || rep.Warnings[0].Code != adr.WarnTornLine {
+		t.Errorf("warnings = %+v, want one torn_line", rep.Warnings)
 	}
 }

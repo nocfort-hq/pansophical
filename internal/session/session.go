@@ -70,6 +70,7 @@ type Session struct {
 	file      *os.File
 	sk        *vault.SessionKey
 	pw        *vault.PartWriter
+	plain     *plainWriter
 	out       io.Writer
 	size      int64
 	w         *adr.Writer
@@ -185,11 +186,17 @@ func (s *Session) openPart() error {
 	}
 	// No buffering: the ADR writer makes one Write per record and does not
 	// advance the chain when it fails, so a full disk loses records (later
-	// reported as a gap) without breaking the chain. Encrypted, each record
-	// is one frame; after a failed write the part is retired and the next
-	// record starts a new part (rotateIfDue).
-	var w io.Writer = f
-	if s.sk != nil {
+	// reported as a gap) without breaking the chain. After a failed write
+	// the part is retired and the next record starts a new part
+	// (rotateIfDue): a write that stopped halfway leaves torn bytes at the
+	// end of the part, and nothing may follow them on the same line.
+	// Encrypted, each record is one frame and the vault's PartWriter
+	// retires itself; plain, plainWriter does the same.
+	var w io.Writer
+	if s.sk == nil {
+		s.plain = &plainWriter{w: f}
+		w = s.plain
+	} else {
 		pw, err := vault.NewPartWriter(f, s.sk, filepath.Base(p))
 		if err != nil {
 			return errors.Join(fmt.Errorf("session: %w", err), f.Close(), os.Remove(p))
@@ -248,10 +255,9 @@ func (s *Session) Gap(start, end time.Time, dropped int64, reason string) error 
 }
 
 // needsPart reports that no part can take records: none is open (an
-// earlier rotation failed) or an encrypted part was retired after a failed
-// write.
+// earlier rotation failed) or the part was retired after a failed write.
 func (s *Session) needsPart() bool {
-	return s.file == nil || (s.pw != nil && s.pw.Broken())
+	return s.file == nil || (s.pw != nil && s.pw.Broken()) || (s.plain != nil && s.plain.broken)
 }
 
 // rotateIfDue starts a new part when one is due or needed. If that fails,
@@ -264,7 +270,7 @@ func (s *Session) rotateIfDue() error {
 		return nil
 	}
 	state := s.w.State()
-	retired := s.pw != nil && s.pw.Broken()
+	retired := (s.pw != nil && s.pw.Broken()) || (s.plain != nil && s.plain.broken)
 	if err := s.closeFile(); err != nil && !retired {
 		// A retired part already failed; its close error adds nothing, and
 		// returning it would stop the session from recovering.
@@ -292,7 +298,7 @@ func (s *Session) closeFile() error {
 	if f == nil {
 		return nil
 	}
-	s.file, s.pw, s.out = nil, nil, nil
+	s.file, s.pw, s.plain, s.out = nil, nil, nil, nil
 	if err := f.Sync(); err != nil {
 		return errors.Join(fmt.Errorf("session: sync: %w", err), f.Close())
 	}
@@ -374,6 +380,31 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	*c.n += int64(n)
 	if err != nil {
 		return n, fmt.Errorf("write: %w", err)
+	}
+	return n, nil
+}
+
+// errRetired is returned by a part writer after an earlier write failed.
+var errRetired = errors.New("part retired after a failed write")
+
+// plainWriter writes a plain part and refuses every write after one fails,
+// so a record is never appended after torn bytes.
+type plainWriter struct {
+	w      io.Writer
+	broken bool
+}
+
+func (p *plainWriter) Write(b []byte) (int, error) {
+	if p.broken {
+		return 0, errRetired
+	}
+	n, err := p.w.Write(b)
+	if err == nil && n < len(b) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		p.broken = true
+		return n, err
 	}
 	return n, nil
 }

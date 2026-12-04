@@ -247,9 +247,42 @@
     },
     {
       "name": "truncated-line",
-      "description": "the last line cut in half",
+      "description": "the last line cut in half, with no newline: a torn write, not a record",
       "files": [
         "truncated-line.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "gap",
+        "torn_line",
+        "unsealed"
+      ]
+    },
+    {
+      "name": "torn-then-sealed",
+      "description": "part 1 ends in a torn write; part 2 continues from the last whole record and seals the chain ended_unexpectedly",
+      "files": [
+        "torn-part-1.jsonl",
+        "torn-part-2.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "torn_line"
+      ]
+    },
+    {
+      "name": "torn-then-appended",
+      "description": "a record written straight after torn bytes, on the same line",
+      "files": [
+        "torn-then-appended.jsonl"
       ],
       "trusted_keys": [
         "test-key.pub"
@@ -259,7 +292,6 @@
         "parse_error"
       ],
       "warnings": [
-        "gap",
         "unsealed"
       ]
     },
