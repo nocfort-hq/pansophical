@@ -19,7 +19,7 @@ type fakeClock struct{ t time.Time }
 
 func (c *fakeClock) now() time.Time { return c.t }
 
-func newSigner(t *testing.T) *adr.Ed25519Signer {
+func newSigner(t *testing.T) *adr.KeySigner {
 	t.Helper()
 	seed := bytes.Repeat([]byte{7}, ed25519.SeedSize)
 	s, err := adr.NewEd25519Signer(ed25519.NewKeyFromSeed(seed))
@@ -29,7 +29,7 @@ func newSigner(t *testing.T) *adr.Ed25519Signer {
 	return s
 }
 
-func create(t *testing.T, opts Options) (*Session, *adr.Ed25519Signer) {
+func create(t *testing.T, opts Options) (*Session, *adr.KeySigner) {
 	t.Helper()
 	signer := newSigner(t)
 	opts.Out = t.TempDir()
@@ -42,13 +42,13 @@ func create(t *testing.T, opts Options) (*Session, *adr.Ed25519Signer) {
 	return s, signer
 }
 
-func verifyDir(t *testing.T, dir string, signer *adr.Ed25519Signer) *adr.Report {
+func verifyDir(t *testing.T, dir string, signer *adr.KeySigner) *adr.Report {
 	t.Helper()
 	parts, err := PartFiles(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := adr.VerifyFiles(parts, adr.VerifyOptions{TrustedKeys: map[string]ed25519.PublicKey{signer.KeyID(): signer.PublicKey()}})
+	rep, err := adr.VerifyFiles(parts, adr.VerifyOptions{TrustedKeys: map[string]adr.PublicKey{signer.KeyID(): signer.PublicKey()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,13 +215,13 @@ func TestListAndPrune(t *testing.T) {
 func TestLoadOrCreateKey(t *testing.T) {
 	dir := t.TempDir()
 	priv, pub := filepath.Join(dir, "keys", "default.key"), filepath.Join(dir, "keys", "default.pub")
-	k1, created, err := LoadOrCreateKey(priv, pub)
-	if err != nil || !created {
-		t.Fatalf("first: %v %v", created, err)
+	k1, change, err := LoadOrCreateKey(priv, pub)
+	if err != nil || change != KeyCreated || k1.MLDSA == nil {
+		t.Fatalf("first: %v %v (want a new hybrid key)", change, err)
 	}
-	k2, created, err := LoadOrCreateKey(priv, pub)
-	if err != nil || created || !k1.Equal(k2) {
-		t.Fatalf("second: %v %v", created, err)
+	k2, change, err := LoadOrCreateKey(priv, pub)
+	if err != nil || change != KeyLoaded || !k1.Public().Equal(k2.Public()) {
+		t.Fatalf("second: %v %v", change, err)
 	}
 	if st, _ := os.Stat(priv); st.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
 		t.Errorf("private key mode %v", st.Mode())
@@ -233,5 +233,28 @@ func TestLoadOrCreateKey(t *testing.T) {
 	}
 	if err := CheckWritable(filepath.Join(dir, "sessions")); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestLoadOrCreateKey_upgrades_an_Ed25519_key(t *testing.T) {
+	dir := t.TempDir()
+	priv, pub := filepath.Join(dir, "default.key"), filepath.Join(dir, "default.pub")
+	_, ed, err := adr.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adr.WriteKeyPair(priv, pub, adr.PrivateKey{Ed25519: ed}); err != nil {
+		t.Fatal(err)
+	}
+	k, change, err := LoadOrCreateKey(priv, pub)
+	if err != nil || change != KeyUpgraded || k.MLDSA == nil || !k.Ed25519.Equal(ed) {
+		t.Fatalf("upgrade: %v %v", change, err)
+	}
+	onDisk, err := adr.ReadPublicKeyFile(pub)
+	if err != nil || !onDisk.Equal(k.Public()) {
+		t.Fatalf("public key file not upgraded: %v", err)
+	}
+	if _, change, _ := LoadOrCreateKey(priv, pub); change != KeyLoaded {
+		t.Fatalf("second load: %v, want loaded", change)
 	}
 }

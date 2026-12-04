@@ -4,7 +4,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"encoding/json/v2"
 	"errors"
 	"flag"
@@ -108,7 +107,7 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-func trustedKeys(path string) (map[string]ed25519.PublicKey, error) {
+func trustedKeys(path string) (map[string]adr.PublicKey, error) {
 	if path == "" {
 		_, pub, err := session.DefaultKeyPaths()
 		if err != nil {
@@ -123,7 +122,7 @@ func trustedKeys(path string) (map[string]ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("public key: %w", err)
 	}
-	return map[string]ed25519.PublicKey{adr.KeyID(pub): pub}, nil
+	return map[string]adr.PublicKey{pub.KeyID(): pub}, nil
 }
 
 func printVerify(w io.Writer, r verifyResult) error {

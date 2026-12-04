@@ -4,8 +4,6 @@
 package session
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -49,25 +47,48 @@ func DefaultKeyPaths() (privPath, pubPath string, err error) {
 	return filepath.Join(dir, "default.key"), filepath.Join(dir, "default.pub"), nil
 }
 
-// LoadOrCreateKey loads the private key at privPath, creating a new key pair
-// (and pubPath) when neither file exists. created reports a new key.
-func LoadOrCreateKey(privPath, pubPath string) (priv ed25519.PrivateKey, created bool, err error) {
-	priv, err = adr.ReadPrivateKeyFile(privPath)
-	if err == nil {
-		return priv, false, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return nil, false, fmt.Errorf("signing key: %w", err)
+// KeyChange says what LoadOrCreateKey did to the default key files.
+type KeyChange int
+
+const (
+	// KeyLoaded: the existing key was used as it is.
+	KeyLoaded KeyChange = iota
+	// KeyCreated: a new hybrid key pair was written.
+	KeyCreated
+	// KeyUpgraded: an Ed25519-only key got an ML-DSA-87 half (decision
+	// note 0008); its key ID changed.
+	KeyUpgraded
+)
+
+// LoadOrCreateKey loads the default private key at privPath. With no key
+// files it creates a hybrid (Ed25519 + ML-DSA-87) pair; an Ed25519-only key
+// is upgraded to hybrid in place, keeping its Ed25519 half.
+func LoadOrCreateKey(privPath, pubPath string) (adr.PrivateKey, KeyChange, error) {
+	priv, err := adr.ReadPrivateKeyFile(privPath)
+	switch {
+	case err == nil && priv.MLDSA != nil:
+		return priv, KeyLoaded, nil
+	case err == nil:
+		priv, err = adr.AddMLDSA(priv)
+		if err != nil {
+			return adr.PrivateKey{}, KeyLoaded, fmt.Errorf("signing key: %w", err)
+		}
+		if err := adr.ReplaceKeyPair(privPath, pubPath, priv); err != nil {
+			return adr.PrivateKey{}, KeyLoaded, fmt.Errorf("signing key: %w", err)
+		}
+		return priv, KeyUpgraded, nil
+	case !errors.Is(err, os.ErrNotExist):
+		return adr.PrivateKey{}, KeyLoaded, fmt.Errorf("signing key: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(privPath), 0o700); err != nil {
-		return nil, false, fmt.Errorf("create key folder: %w", err)
+		return adr.PrivateKey{}, KeyLoaded, fmt.Errorf("create key folder: %w", err)
 	}
-	_, priv, err = adr.GenerateKey(rand.Reader)
+	priv, err = adr.GenerateHybridKey()
 	if err != nil {
-		return nil, false, fmt.Errorf("signing key: %w", err)
+		return adr.PrivateKey{}, KeyLoaded, fmt.Errorf("signing key: %w", err)
 	}
 	if err := adr.WriteKeyPair(privPath, pubPath, priv); err != nil {
-		return nil, false, fmt.Errorf("signing key: %w", err)
+		return adr.PrivateKey{}, KeyLoaded, fmt.Errorf("signing key: %w", err)
 	}
-	return priv, true, nil
+	return priv, KeyCreated, nil
 }

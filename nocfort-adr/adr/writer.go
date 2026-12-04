@@ -116,7 +116,7 @@ func newWriter(out io.Writer, signer Signer, opts WriterOptions) (*Writer, error
 	if out == nil || signer == nil {
 		return nil, errors.New("adr: writer needs an output and a signer")
 	}
-	if signer.Alg() != AlgEd25519 {
+	if alg := signer.Alg(); (alg != AlgEd25519 && alg != AlgHybrid) || signer.PublicKey().Alg() != alg {
 		return nil, fmt.Errorf("adr: unsupported signature algorithm %q", signer.Alg())
 	}
 	if opts.Producer.Name == "" || opts.Producer.Version == "" {
@@ -132,7 +132,7 @@ func newWriter(out io.Writer, signer Signer, opts WriterOptions) (*Writer, error
 }
 
 func (w *Writer) keys() []KeyInfo {
-	return []KeyInfo{{KID: w.signer.KeyID(), Alg: w.signer.Alg(), PublicKey: encodePublicKey(w.signer.PublicKey())}}
+	return []KeyInfo{{KID: w.signer.KeyID(), Alg: w.signer.Alg(), PublicKey: w.signer.PublicKey().encode()}}
 }
 
 // Append writes one record for e and returns it.

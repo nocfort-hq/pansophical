@@ -2,7 +2,7 @@
 
 **Tamper-evident, signed records of what an AI agent did. Verify offline with a public key.**
 
-NOCFort ADR (agent decision record) is an open format plus a Go library and a command-line verifier. Pansophical writes it; any tool can. Each record is one JSON line, chained to the one before by SHA-256 and signed with Ed25519, so an edited, removed, inserted or reordered record is caught by `nocfort-adr verify`.
+NOCFort ADR (agent decision record) is an open format plus a Go library and a command-line verifier. Pansophical writes it; any tool can. Each record is one JSON line, chained to the one before by SHA-256 and signed, so an edited, removed, inserted or reordered record is caught by `nocfort-adr verify`. Keys are hybrid by default: every record carries an Ed25519 signature and a post-quantum ML-DSA-87 signature (FIPS 204), and both must verify, so a recording stays trustworthy even if one of the two algorithms is broken later ([decision note 0008](../docs/decisions/0008-post-quantum-signatures-and-encryption-at-rest.md)). Ed25519-only keys (`keygen --alg ed25519`) still work.
 
 > **Status: draft (`nocfort-adr/0.1`).** The format may change until it is frozen. No NOCFort account, key or network call is ever needed.
 
@@ -19,7 +19,7 @@ NOCFort ADR (agent decision record) is an open format plus a Go library and a co
 ```bash
 go install github.com/nocfort-hq/pansophical/nocfort-adr/cmd/nocfort-adr@latest
 
-nocfort-adr keygen --out team           # writes team.key (keep private) and team.pub
+nocfort-adr keygen --out team           # writes team.key (keep private) and team.pub (hybrid Ed25519 + ML-DSA-87)
 nocfort-adr verify --key team.pub session.jsonl
 nocfort-adr verify --key team.pub part-1.jsonl part-2.jsonl   # rotated parts, in order
 ```
@@ -39,7 +39,7 @@ Without `--key`, signatures are checked against the keys declared inside the fil
 
 ```go
 priv, _ := adr.ReadPrivateKeyFile("team.key")
-signer, _ := adr.NewEd25519Signer(priv)
+signer, _ := adr.NewSigner(priv) // Ed25519 or hybrid, from the key file
 
 opts := adr.WriterOptions{Producer: adr.Producer{Name: "my-agent", Version: "1.2.0"}}
 w, err := adr.NewWriter(f, signer, opts) // writes adr.chain.start

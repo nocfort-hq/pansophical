@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-func testSigner(t *testing.T) *Ed25519Signer {
+func testSigner(t *testing.T) *KeySigner {
 	t.Helper()
 	s, err := NewEd25519Signer(seededKey(testKeySeedText))
 	if err != nil {
@@ -27,10 +27,10 @@ func testSigner(t *testing.T) *Ed25519Signer {
 }
 
 func trusted(s Signer) VerifyOptions {
-	return VerifyOptions{TrustedKeys: map[string]ed25519.PublicKey{s.KeyID(): s.PublicKey()}}
+	return VerifyOptions{TrustedKeys: map[string]PublicKey{s.KeyID(): s.PublicKey()}}
 }
 
-func newTestWriter(t *testing.T, out *bytes.Buffer) (*Writer, *Ed25519Signer) {
+func newTestWriter(t *testing.T, out *bytes.Buffer) (*Writer, *KeySigner) {
 	t.Helper()
 	s := testSigner(t)
 	w, err := NewWriter(out, s, vectorOptions())
@@ -349,7 +349,7 @@ func TestVerify_flags_declared_key_that_differs_from_trusted_key(t *testing.T) {
 	}
 	other := seededKey(otherKeySeedText)
 	otherPub, _ := other.Public().(ed25519.PublicKey)
-	opts := VerifyOptions{TrustedKeys: map[string]ed25519.PublicKey{s.KeyID(): otherPub}}
+	opts := VerifyOptions{TrustedKeys: map[string]PublicKey{s.KeyID(): {Ed25519: otherPub}}}
 	rep := verifyBytes(t, buf.Bytes(), opts)
 	if !hasCode(rep.Problems, CodeBadKeyDecl) || !hasCode(rep.Problems, CodeBadSignature) {
 		t.Fatalf("problems = %v", rep.Problems)
@@ -477,8 +477,14 @@ func TestHash_ignores_member_order_and_whitespace(t *testing.T) {
 // --- Keys and IDs ---
 
 func TestKeys_round_trip_through_PEM(t *testing.T) {
-	priv := seededKey(testKeySeedText)
-	pub, _ := priv.Public().(ed25519.PublicKey)
+	for _, priv := range []PrivateKey{{Ed25519: seededKey(testKeySeedText)}, seededHybridKey(testKeySeedText)} {
+		testKeyPEMRoundTrip(t, priv)
+	}
+}
+
+func testKeyPEMRoundTrip(t *testing.T, priv PrivateKey) {
+	t.Helper()
+	pub := priv.Public()
 	privPEM, err := MarshalPrivateKeyPEM(priv)
 	if err != nil {
 		t.Fatal(err)
@@ -488,7 +494,7 @@ func TestKeys_round_trip_through_PEM(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotPriv, err := ParsePrivateKeyPEM(privPEM)
-	if err != nil || !gotPriv.Equal(priv) {
+	if err != nil || !gotPriv.Public().Equal(pub) || !gotPriv.Ed25519.Equal(priv.Ed25519) {
 		t.Fatalf("private key round trip failed: %v", err)
 	}
 	gotPub, err := ParsePublicKeyPEM(pubPEM)
@@ -516,7 +522,7 @@ func TestKeyID_format(t *testing.T) {
 func TestWriteKeyPair_creates_private_file_and_never_overwrites(t *testing.T) {
 	dir := t.TempDir()
 	privPath, pubPath := filepath.Join(dir, "k.key"), filepath.Join(dir, "k.pub")
-	priv := seededKey(testKeySeedText)
+	priv := seededHybridKey(testKeySeedText)
 	if err := WriteKeyPair(privPath, pubPath, priv); err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +536,7 @@ func TestWriteKeyPair_creates_private_file_and_never_overwrites(t *testing.T) {
 		}
 	}
 	got, err := ReadPrivateKeyFile(privPath)
-	if err != nil || !got.Equal(priv) {
+	if err != nil || !got.Public().Equal(priv.Public()) {
 		t.Fatalf("ReadPrivateKeyFile: %v", err)
 	}
 	if _, err := ReadPublicKeyFile(pubPath); err != nil {

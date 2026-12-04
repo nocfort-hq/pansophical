@@ -6,7 +6,6 @@ package adr
 import (
 	"bufio"
 	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json/v2"
@@ -38,6 +37,7 @@ const (
 	CodeAfterEnd         = "record_after_end"
 	CodeEndCount         = "end_count_mismatch"
 	CodeBadKeyDecl       = "bad_key_declaration"
+	CodeAlgKeyMismatch   = "alg_key_mismatch"
 	CodeTooManyProblems  = "too_many_problems"
 )
 
@@ -55,8 +55,9 @@ const maxFindings = 100
 // VerifyOptions configures verification.
 type VerifyOptions struct {
 	// TrustedKeys maps key ID to public key. When empty, keys declared inside
-	// the chain are used and a keys_from_file warning is reported.
-	TrustedKeys map[string]ed25519.PublicKey
+	// the chain are used and a keys_from_file warning is reported. A key
+	// accepts only records whose alg is the key's own algorithm.
+	TrustedKeys map[string]PublicKey
 	// MaxLineBytes is the per-record size limit. Zero means DefaultMaxLineBytes.
 	MaxLineBytes int
 }
@@ -151,7 +152,7 @@ func Verify(r io.Reader, name string, opts VerifyOptions) (*Report, error) {
 
 type verifier struct {
 	opts      VerifyOptions
-	keys      map[string]ed25519.PublicKey
+	keys      map[string]PublicKey
 	fromFile  bool
 	rep       Report
 	started   bool
@@ -173,7 +174,7 @@ func newVerifier(opts VerifyOptions) *verifier {
 	if len(opts.TrustedKeys) > 0 {
 		v.keys = opts.TrustedKeys
 	} else {
-		v.keys = map[string]ed25519.PublicKey{}
+		v.keys = map[string]PublicKey{}
 		v.fromFile = true
 	}
 	v.rep.KeysFromFile = v.fromFile
@@ -345,13 +346,17 @@ func (v *verifier) record(file string, lineNo int, line []byte) {
 	}
 	claimed, _ := hex.DecodeString(strings.TrimPrefix(rec.Hash, "sha256:")) // format checked by the schema
 	switch pub, known := v.keys[rec.KID]; {
-	case rec.Alg != AlgEd25519:
+	case rec.Alg != AlgEd25519 && rec.Alg != AlgHybrid:
 		v.problem(at(CodeUnsupportedAlg, fmt.Sprintf("algorithm %q is not supported", rec.Alg), sp))
 	case !known:
 		v.problem(at(CodeUnknownKey, fmt.Sprintf("signed by key %q, which is not trusted", rec.KID), sp))
+	case rec.Alg != pub.Alg():
+		// A hybrid key never accepts an Ed25519-only record, so stripping
+		// the ML-DSA half is not a way around it (SPEC section 6).
+		v.problem(at(CodeAlgKeyMismatch, fmt.Sprintf("record says %q but key %q is %q", rec.Alg, rec.KID, pub.Alg()), sp))
 	default:
 		sig, err := base64.RawURLEncoding.DecodeString(rec.Sig)
-		if err != nil || !ed25519.Verify(pub, signingInput(claimed), sig) {
+		if err != nil || !pub.verify(signingInput(claimed), sig) {
 			v.problem(at(CodeBadSignature, "signature does not verify", sp))
 		} else {
 			v.signers[rec.KID] = true
@@ -394,8 +399,8 @@ func (v *verifier) declareKeys(rec Record, f Finding) {
 		return // already reported by schema validation
 	}
 	for _, k := range body.Keys {
-		pub, err := decodePublicKey(k.PublicKey)
-		if err != nil || k.Alg != AlgEd25519 {
+		pub, err := decodeKey(k.Alg, k.PublicKey)
+		if err != nil {
 			f.Message = fmt.Sprintf("key %q: unsupported algorithm or bad public key", k.KID)
 			v.problem(f)
 			continue

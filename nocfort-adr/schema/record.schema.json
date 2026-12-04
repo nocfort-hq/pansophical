@@ -115,7 +115,7 @@
     "alg": { "type": "string", "minLength": 1, "maxLength": 32 },
     "kid": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
     "hash": { "$ref": "#/$defs/hash" },
-    "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+    "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$", "anyOf": [{ "minLength": 86, "maxLength": 86 }, { "minLength": 6255, "maxLength": 6255 }] }
   },
   "$defs": {
     "id": { "type": "string", "minLength": 1, "maxLength": 256 },

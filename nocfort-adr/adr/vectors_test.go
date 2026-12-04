@@ -6,7 +6,9 @@ package adr
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"flag"
@@ -27,13 +29,36 @@ const vectorsDir = "../testvectors"
 // Test-only keys. The seeds are derived from public strings so anyone can
 // reproduce the vectors; never use these keys for real records.
 const (
-	testKeySeedText  = "nocfort-adr test vector key 1 (public; never use for real records)"
-	otherKeySeedText = "nocfort-adr test vector key 2 (public; never use for real records)"
+	testKeySeedText   = "nocfort-adr test vector key 1 (public; never use for real records)"
+	otherKeySeedText  = "nocfort-adr test vector key 2 (public; never use for real records)"
+	hybridKeySeedText = "nocfort-adr test vector hybrid key 3 (public; never use for real records)"
 )
 
 func seededKey(text string) ed25519.PrivateKey {
 	seed := sha256.Sum256([]byte(text))
 	return ed25519.NewKeyFromSeed(seed[:])
+}
+
+// seededHybridKey derives both halves from text: the Ed25519 seed is
+// SHA-256(text) and the ML-DSA-87 seed is SHA-256(text + " ml-dsa").
+func seededHybridKey(text string) PrivateKey {
+	pqSeed := sha256.Sum256([]byte(text + " ml-dsa"))
+	pq, err := mldsa.NewPrivateKey(mldsa.MLDSA87(), pqSeed[:])
+	if err != nil {
+		panic(err)
+	}
+	return PrivateKey{Ed25519: seededKey(text), MLDSA: pq}
+}
+
+// vectorSigner signs deterministically so the vectors are reproducible.
+func vectorSigner(t *testing.T, k PrivateKey) *KeySigner {
+	t.Helper()
+	s, err := NewSigner(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.deterministic = true
+	return s
 }
 
 // fixedClock returns 2026-12-01T10:00:00Z and steps 1.5 s per call.
@@ -108,10 +133,11 @@ func vectorEvents() []Event {
 
 func writeChain(t *testing.T, key ed25519.PrivateKey) []byte {
 	t.Helper()
-	s, err := NewEd25519Signer(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	return writeChainWith(t, vectorSigner(t, PrivateKey{Ed25519: key}))
+}
+
+func writeChainWith(t *testing.T, s Signer) []byte {
+	t.Helper()
 	opts := vectorOptions()
 	var buf bytes.Buffer
 	w, err := NewWriter(&buf, s, opts)
@@ -220,7 +246,7 @@ func buildVectors(t *testing.T) (map[string][]byte, manifest) {
 	testKey, otherKey := seededKey(testKeySeedText), seededKey(otherKeySeedText)
 	testPub, _ := testKey.Public().(ed25519.PublicKey)
 	otherPub, _ := otherKey.Public().(ed25519.PublicKey)
-	for name, pub := range map[string]ed25519.PublicKey{"test-key.pub": testPub, "other-key.pub": otherPub} {
+	for name, pub := range map[string]PublicKey{"test-key.pub": {Ed25519: testPub}, "other-key.pub": {Ed25519: otherPub}} {
 		b, err := MarshalPublicKeyPEM(pub)
 		if err != nil {
 			t.Fatal(err)
@@ -269,16 +295,67 @@ func buildVectors(t *testing.T) (map[string][]byte, manifest) {
 	files["wrong-version.jsonl"] = edit(1, func(s string) string { return replaceOnce(t, s, `"v":"nocfort-adr/0.1"`, `"v":"nocfort-adr/9.9"`) })
 	files["record-after-end.jsonl"] = join(append(slices.Clone(l), l[1]))
 
+	// Hybrid (post-quantum) vectors.
+	hybridKey := seededHybridKey(hybridKeySeedText)
+	hybridPub := hybridKey.Public()
+	hb, err := MarshalPublicKeyPEM(hybridPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["hybrid-key.pub"] = hb
+	hybrid := writeChainWith(t, vectorSigner(t, hybridKey))
+	files["hybrid-valid.jsonl"] = hybrid
+	hl := lines(hybrid)
+	flipSig := func(i, at int) []byte {
+		c := slices.Clone(hl)
+		var rec Record
+		if err := json.Unmarshal([]byte(strings.TrimSuffix(c[i], "\n")), &rec); err != nil {
+			t.Fatal(err)
+		}
+		sig, err := base64.RawURLEncoding.DecodeString(rec.Sig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig[at] ^= 0x01
+		c[i] = replaceOnce(t, c[i], rec.Sig, base64.RawURLEncoding.EncodeToString(sig))
+		return join(c)
+	}
+	files["hybrid-ed25519-half-bad.jsonl"] = flipSig(1, 10)
+	files["hybrid-mldsa-half-bad.jsonl"] = flipSig(1, ed25519.SignatureSize+10)
+	// Someone who can forge Ed25519 relabels the end record as Ed25519-only
+	// and signs it with the Ed25519 half alone.
+	files["hybrid-downgraded.jsonl"] = func() []byte {
+		c := slices.Clone(hl)
+		last := len(c) - 1
+		var rec Record
+		if err := json.Unmarshal([]byte(strings.TrimSuffix(c[last], "\n")), &rec); err != nil {
+			t.Fatal(err)
+		}
+		edited := replaceOnce(t, strings.TrimSuffix(c[last], "\n"), `"alg":"`+AlgHybrid+`"`, `"alg":"`+AlgEd25519+`"`)
+		digest, newHash, err := hashRecord([]byte(edited))
+		if err != nil {
+			t.Fatal(err)
+		}
+		edSig := ed25519.Sign(hybridKey.Ed25519, signingInput(digest))
+		edited = replaceOnce(t, edited, `"hash":"`+rec.Hash+`"`, `"hash":"`+newHash+`"`)
+		edited = replaceOnce(t, edited, `"sig":"`+rec.Sig+`"`, `"sig":"`+base64.RawURLEncoding.EncodeToString(edSig)+`"`)
+		c[last] = edited + "\n"
+		return join(c)
+	}()
+	hk := []string{"hybrid-key.pub"}
+
 	tk := []string{"test-key.pub"}
 	m := manifest{
 		Format: Version,
 		Keys: []vectorKey{
 			{File: "test-key.pub", KID: KeyID(testPub), SeedText: testKeySeedText},
 			{File: "other-key.pub", KID: KeyID(otherPub), SeedText: otherKeySeedText},
+			{File: "hybrid-key.pub", KID: hybridPub.KeyID(), SeedText: hybridKeySeedText},
 		},
 		Clock: "records are written at 2026-12-01T10:00:00Z plus 1.5 s per record; random bits come from ChaCha8 (Go math/rand/v2) seeded with \"nocfort\" padded with zero bytes to 32",
 		Comments: []string{
 			"Each key's private seed is SHA-256 of its seed_text (ASCII). These keys are public test keys: never use them for real records.",
+			"The hybrid key's ML-DSA-87 seed is SHA-256 of its seed_text followed by \" ml-dsa\"; its ML-DSA signatures use the deterministic variant (FIPS 204) so the files are reproducible. Writers normally use the hedged variant, which verifies the same way.",
 			"expect: verified = intact, sealed, trusted signer, no warnings (exit 0); warnings = intact with warnings (exit 3); invalid = problems found (exit 1).",
 			"problems and warnings list the distinct codes a conforming verifier reports.",
 		},
@@ -304,6 +381,12 @@ func buildVectors(t *testing.T) (map[string][]byte, manifest) {
 			{Name: "duplicate-name", Description: "a member name repeated", Files: []string{"duplicate-name.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeParseError, CodeSeqBreak}, Warnings: []string{WarnGap}},
 			{Name: "wrong-version", Description: "an unknown format version", Files: []string{"wrong-version.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeBadVersion, CodeSeqBreak}, Warnings: []string{WarnGap}},
 			{Name: "record-after-end", Description: "a record appended after the end record", Files: []string{"record-after-end.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeAfterEnd}, Warnings: []string{WarnGap}},
+			{Name: "hybrid-valid", Description: "the valid chain signed with a hybrid Ed25519 + ML-DSA-87 key", Files: []string{"hybrid-valid.jsonl"}, TrustedKeys: hk, Expect: "warnings", Warnings: []string{WarnGap}},
+			{Name: "hybrid-no-trusted-key", Description: "the hybrid chain checked without --key", Files: []string{"hybrid-valid.jsonl"}, Expect: "warnings", Warnings: []string{WarnGap, WarnKeysFromFile}},
+			{Name: "hybrid-ed25519-half-bad", Description: "one bit of a record's Ed25519 half flipped; its ML-DSA half still verifies", Files: []string{"hybrid-ed25519-half-bad.jsonl"}, TrustedKeys: hk, Expect: "invalid", Problems: []string{CodeBadSignature}, Warnings: []string{WarnGap}},
+			{Name: "hybrid-mldsa-half-bad", Description: "one bit of a record's ML-DSA half flipped; its Ed25519 half still verifies", Files: []string{"hybrid-mldsa-half-bad.jsonl"}, TrustedKeys: hk, Expect: "invalid", Problems: []string{CodeBadSignature}, Warnings: []string{WarnGap}},
+			{Name: "hybrid-downgraded", Description: "the end record relabelled Ed25519, rehashed and signed with the Ed25519 half alone", Files: []string{"hybrid-downgraded.jsonl"}, TrustedKeys: hk, Expect: "invalid", Problems: []string{CodeAlgKeyMismatch}, Warnings: []string{WarnGap}},
+			{Name: "hybrid-against-ed25519-key", Description: "the hybrid chain checked against an Ed25519-only key", Files: []string{"hybrid-valid.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeUnknownKey}, Warnings: []string{WarnGap}},
 		},
 	}
 	return files, m
@@ -343,13 +426,13 @@ func TestVectors(t *testing.T) {
 
 	for _, c := range m.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			keys := map[string]ed25519.PublicKey{}
+			keys := map[string]PublicKey{}
 			for _, k := range c.TrustedKeys {
 				pub, err := ReadPublicKeyFile(filepath.Join(vectorsDir, k))
 				if err != nil {
 					t.Fatal(err)
 				}
-				keys[KeyID(pub)] = pub
+				keys[pub.KeyID()] = pub
 			}
 			var paths []string
 			for _, f := range c.Files {

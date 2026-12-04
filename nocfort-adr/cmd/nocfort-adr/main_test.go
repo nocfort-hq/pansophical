@@ -61,12 +61,19 @@ func TestKeygen_writes_a_usable_key_pair_once(t *testing.T) {
 	if code := run([]string{"keygen", "--out", base}, &stdout, &stderr); code != exitOK {
 		t.Fatalf("keygen exit %d: %s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "key id: ed25519:") {
-		t.Fatalf("stdout = %q", stdout.String())
+	if !strings.Contains(stdout.String(), "key id: hybrid:") {
+		t.Fatalf("stdout = %q (hybrid keys are the default)", stdout.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
 	if code := run([]string{"keygen", "--out", base}, &stdout, &stderr); code != exitUsage {
 		t.Fatalf("second keygen exit %d, want %d (no overwrite)", code, exitUsage)
+	}
+	stdout.Reset()
+	if code := run([]string{"keygen", "--alg", "ed25519", "--out", base + "-ed"}, &stdout, &stderr); code != exitOK || !strings.Contains(stdout.String(), "key id: ed25519:") {
+		t.Fatalf("keygen --alg ed25519 exit %d: %q", code, stdout.String())
+	}
+	if code := run([]string{"keygen", "--alg", "rsa", "--out", base + "-rsa"}, &stdout, &stderr); code != exitUsage {
+		t.Fatalf("keygen --alg rsa exit %d, want %d", code, exitUsage)
 	}
 }

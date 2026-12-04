@@ -19,7 +19,7 @@ import (
 
 var fakeKey = "sk-proj-" + strings.Repeat("Mcp9", 8)
 
-func newSession(t *testing.T) (*session.Session, *adr.Ed25519Signer) {
+func newSession(t *testing.T) (*session.Session, *adr.KeySigner) {
 	t.Helper()
 	signer, err := adr.NewEd25519Signer(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{5}, 32)))
 	if err != nil {
@@ -32,10 +32,10 @@ func newSession(t *testing.T) (*session.Session, *adr.Ed25519Signer) {
 	return s, signer
 }
 
-func records(t *testing.T, s *session.Session, signer *adr.Ed25519Signer) []adr.Record {
+func records(t *testing.T, s *session.Session, signer *adr.KeySigner) []adr.Record {
 	t.Helper()
 	parts, _ := session.PartFiles(s.Dir())
-	rep, err := adr.VerifyFiles(parts, adr.VerifyOptions{TrustedKeys: map[string]ed25519.PublicKey{signer.KeyID(): signer.PublicKey()}})
+	rep, err := adr.VerifyFiles(parts, adr.VerifyOptions{TrustedKeys: map[string]adr.PublicKey{signer.KeyID(): signer.PublicKey()}})
 	if err != nil || !rep.Intact() {
 		t.Fatalf("verify: %v %+v", err, rep)
 	}
