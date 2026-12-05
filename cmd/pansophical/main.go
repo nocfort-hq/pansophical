@@ -11,9 +11,9 @@
 //	pansophical sessions [--out DIR]           list recordings
 //	pansophical sessions prune --older-than DUR
 //	pansophical seal SESSION                   close a recording that ended unexpectedly
-//
-// The doctor command arrives in a later pull request, with its own
-// design note in docs/decisions.
+//	pansophical init                           make keys and check the recordings folder
+//	pansophical status                         list what is recording on this machine now
+//	pansophical doctor -- CMD [ARGS]           check that CMD's model calls can be recorded
 package main
 
 import (
@@ -33,6 +33,10 @@ const (
 )
 
 const usage = `usage:
+  pansophical init [--out DIR] [--no-encrypt] [-- CMD [ARGS]]
+                                     get this machine ready: make the signing and recording keys
+                                     that are missing, check the recordings folder, and with CMD
+                                     run doctor on it
   pansophical record [--out DIR] [--key FILE] [--rotate DUR] [--rotate-size SIZE] [--keep DUR]
                      [--encrypt-to FILE | --no-encrypt] [--no-report] [--no-otel] [--identity-header NAME]...
                      [--queue-size N] [--queue-memory SIZE] [--require-record] [--require-durable-out] -- CMD [ARGS]
@@ -61,8 +65,11 @@ const usage = `usage:
                                      check a recording's signatures, chain and stored bodies
   pansophical report [--redact] [--to FILE] [--key FILE] [--decrypt-key FILE] [--out DIR] [--open] SESSION
                                      write a recording's HTML report; --redact makes a copy to share
-  pansophical sessions [--out DIR] [--decrypt-key FILE]
-                                     list recordings, newest first
+  pansophical sessions [--out DIR] [--decrypt-key FILE] [--index]
+                                     list recordings, newest first; --index writes index.html,
+                                     an offline page that links every report
+  pansophical status [--out DIR] [--json | --watch]
+                                     list what is recording on this machine now, with counts
   pansophical seal [--out DIR] [--key FILE] [--decrypt-key FILE] [--force] [--no-report] SESSION
                                      close a recording that ended unexpectedly (killed or crashed);
                                      record, proxy and mcp do this on their own when they start
@@ -107,6 +114,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return sealCommand(args[1:], stdout, stderr)
 	case "doctor":
 		return doctorCommand(args[1:], stdout, stderr)
+	case "init":
+		return initCommand(args[1:], stdout, stderr)
+	case "status":
+		return statusCommand(args[1:], stdout, stderr)
 	case "decrypt":
 		return decryptCommand(args[1:], stdout, stderr)
 	case "keygen":

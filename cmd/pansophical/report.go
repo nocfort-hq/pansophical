@@ -167,6 +167,7 @@ func autoReport(dir string, off bool, stderr io.Writer) {
 	if off {
 		return
 	}
+	defer refreshIndex(filepath.Dir(dir), stderr)
 	name := filepath.Base(dir)
 	keyID, encrypted, err := session.IsEncrypted(dir)
 	if err != nil {

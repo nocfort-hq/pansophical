@@ -4,16 +4,37 @@
 
 Pansophical is a free, single-binary command-line tool that records every model call and tool call an AI agent makes, with no code change. It also reads the OpenTelemetry traces your agent framework already sends, and turns the run into a signed, tamper-evident record and an offline HTML report.
 
-> **Status: early development.** `record`, `verify` and `sessions` work for apps that call OpenAI, Anthropic, OpenAI-compatible APIs or Ollama, `record` also receives OpenTelemetry traces, `mcp` records MCP servers, `proxy` runs the model proxy on its own as a sidecar, and `report` builds an offline HTML report (a summary is written automatically after each encrypted run, the full report after each plain run). Recordings use the [NOCFort ADR](nocfort-adr/README.md) format. Follow the [CHANGELOG](CHANGELOG.md) for progress.
+It works with apps that call OpenAI, Anthropic, OpenAI-compatible APIs (DeepSeek, vLLM, LiteLLM and others) or Ollama, with anything that sends OpenTelemetry GenAI traces, and with MCP servers. Recordings use the open [NOCFort ADR](nocfort-adr/README.md) format, which anyone can check with the standalone `nocfort-adr` verifier.
 
-## Try it
+Docs: **[nocfort.com/pansophical/docs](https://nocfort.com/pansophical/docs/)** (also in [docs/](docs/)).
+
+## Install
+
+macOS and Linux:
 
 ```sh
-go build ./cmd/pansophical
-./pansophical record -- python agent.py     # runs your agent; exits with its exit code
-./pansophical sessions                      # lists recordings in ~/.pansophical/sessions
-./pansophical verify 20261203-101500-1a2b3c4d   # checks nothing was changed
+curl -fsSL https://github.com/nocfort-hq/pansophical/releases/latest/download/install.sh | sh
 ```
+
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/nocfort-hq/pansophical/releases/latest/download/install.ps1 | iex
+```
+
+Or `brew install nocfort-hq/tap/pansophical`, Scoop, the `ghcr.io/nocfort-hq/pansophical` image, or `go install`. The scripts check the SHA-256 of what they download (and the cosign signature when cosign is installed), install to your home folder and never use `sudo`. Every release has static binaries for macOS, Linux and Windows on Intel and Arm, a checksum file signed with cosign, an SBOM per archive and build provenance. Details and how to check a download by hand: [Install](docs/install.md).
+
+## Five minutes to a first recording
+
+```sh
+pansophical init -- python agent.py         # makes your keys, then checks your app can be recorded
+pansophical record -- python agent.py       # runs your agent; exits with its exit code
+pansophical sessions                        # lists recordings in ~/.pansophical/sessions
+pansophical report --open 20261205-101500-1a2b3c4d   # opens the HTML report
+pansophical verify 20261205-101500-1a2b3c4d          # checks nothing was changed
+```
+
+`pansophical status` shows what is recording on this machine now, and `pansophical sessions --index` writes one offline page that links every report. Full walk-through: [quickstart](docs/quickstart.md).
 
 To record an MCP server, put `pansophical mcp --` in front of its command in your MCP client's settings, for example `pansophical mcp -- npx @modelcontextprotocol/server-filesystem ~/work`. For a remote server, run `pansophical mcp --http https://example.com/mcp` and give your client the local URL it prints.
 
@@ -25,17 +46,19 @@ If your app sends who a call is for (OpenAI `user` or `safety_identifier`, Anthr
 
 Recordings are signed with two signatures (Ed25519 and the post-quantum ML-DSA-87) and encrypted on disk with a post-quantum key (ML-KEM-1024 + P-384). Both keys are created on first use in `~/.pansophical/keys/`. Back up `recording.key`: without it, recordings cannot be read. To record on a machine that cannot read recordings, give it only the public key with `--encrypt-to`. See [keys](docs/keys.md).
 
-## What it will do (v0.1)
+## What it does
 
 | Command | What it does |
 | --- | --- |
+| `pansophical init` | Makes the signing and recording keys that are missing and checks the recordings folder; with a command, runs `doctor` on it |
 | `pansophical record -- python agent.py` | Runs your agent through a local model proxy and OpenTelemetry receiver, and records every model and tool call |
 | `pansophical mcp -- <mcp server command>` | Records every tool list and tool call to one MCP server (stdio or HTTP) |
 | `pansophical report <session>` | Builds a self-contained HTML report; `--redact` makes a shareable copy |
 | `pansophical verify <session>` | Checks the hash chain and signatures, so anyone can confirm nothing was edited |
 | `pansophical doctor -- <command>` | Tells you whether your app can be recorded as is, and what one setting to change if not ([Will my app record?](docs/doctor.md)) |
 | `pansophical proxy` / `pansophical env` | Runs the model proxy on its own for sidecars and long-running services |
-| `pansophical sessions` | Lists and prunes local recordings |
+| `pansophical sessions` | Lists and prunes local recordings; `--index` writes an offline page linking every report |
+| `pansophical status` | Lists what is recording on this machine now, with event counts, size, queue fill and copies dropped |
 | `pansophical seal <session>` | Closes a recording whose writer was killed or crashed; `record`, `proxy` and `mcp` do this on their own when they next start |
 
 ## What it will never do
@@ -44,10 +67,6 @@ Recordings are signed with two signatures (Ed25519 and the post-quantum ML-DSA-8
 - Send data anywhere. No telemetry, no update check, no account, no NOCFort server.
 - Run a server or dashboard.
 - Get in your agent's way. A full or slow disk costs copies, which the recording marks as a gap, never calls (unless you ask for that with `--require-record`). Added latency is measured on every pull request, and CI fails above 20 ms p99; the target, checked on a quiet machine before each release with `scripts/bench.sh`, is 5 ms.
-
-## Install
-
-Not released yet. Releases will ship static binaries for macOS, Linux and Windows with checksums, a cosign signature, an SBOM and build provenance.
 
 ## Contributing
 

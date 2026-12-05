@@ -1,0 +1,166 @@
+name: Release check
+
+# Decision note 0013, section 4: before any tag, prove the release config,
+# the install scripts and the image work, on clean macOS, Linux and Windows
+# runners. Runs on pull requests that touch release files, and nightly.
+on:
+  pull_request:
+    paths:
+      - .goreleaser.yaml
+      - Dockerfile
+      - install.sh
+      - install.ps1
+      - .github/workflows/release.yml
+      - .github/workflows/release-check.yml
+      - cmd/pansophical/init.go
+      - go.mod
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.3
+          args: check
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.3
+          # Signing, SBOMs and the multi-platform image need the release
+          # environment; the image is built for one platform below.
+          args: release --snapshot --clean --skip=sign,sbom,docker
+        env:
+          TAP_GITHUB_TOKEN: unused-in-snapshot
+      - name: Image builds and runs
+        run: |
+          ctx="$(mktemp -d)"
+          mkdir -p "$ctx/linux/amd64"
+          cp dist/pansophical_linux_amd64_v1/pansophical dist/nocfort-adr_linux_amd64_v1/nocfort-adr "$ctx/linux/amd64/"
+          cp Dockerfile "$ctx/"
+          docker build --platform linux/amd64 -t pansophical:check "$ctx"
+          docker run --rm pansophical:check version
+          test "$(docker inspect -f '{{.Config.User}}' pansophical:check)" = "nonroot:nonroot"
+      - name: Cask and Scoop manifest were generated
+        run: |
+          test -f dist/homebrew/Casks/pansophical.rb
+          test -f dist/scoop/bucket/pansophical.json || test -f dist/scoop/pansophical.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+          retention-days: 3
+
+  scripts-lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck install.sh
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          $issues = Invoke-ScriptAnalyzer -Path install.ps1 -Severity Warning,Error -ExcludeRule PSAvoidUsingWriteHost
+          $issues | Format-Table -AutoSize
+          if ($issues) { exit 1 }
+
+  install:
+    needs: snapshot
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+      - name: Serve the snapshot locally
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/checksums.txt >/dev/null && exit 0; sleep 1; done
+          exit 1
+      - name: Install, init and record (macOS, Linux)
+        if: runner.os != 'Windows'
+        env:
+          PANSOPHICAL_BASE_URL: http://127.0.0.1:8765
+          PANSOPHICAL_INSTALL_DIR: ${{ runner.temp }}/bin
+          PANSOPHICAL_HOME: ${{ runner.temp }}/home
+        run: |
+          sh install.sh
+          "$PANSOPHICAL_INSTALL_DIR/pansophical" init
+          "$PANSOPHICAL_INSTALL_DIR/pansophical" record --out "$RUNNER_TEMP/rec" -- sh -c 'echo hello'
+          "$PANSOPHICAL_INSTALL_DIR/pansophical" sessions --out "$RUNNER_TEMP/rec" --index
+          name="$(ls "$RUNNER_TEMP/rec" | grep -E '^[0-9]{8}-' | head -n 1)"
+          "$PANSOPHICAL_INSTALL_DIR/pansophical" verify --out "$RUNNER_TEMP/rec" "$name"
+          "$PANSOPHICAL_INSTALL_DIR/nocfort-adr" version
+      - name: Install, init and record (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PANSOPHICAL_BASE_URL: http://127.0.0.1:8765
+          PANSOPHICAL_INSTALL_DIR: ${{ runner.temp }}\bin
+          PANSOPHICAL_HOME: ${{ runner.temp }}\home
+        run: |
+          ./install.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $p = Join-Path $env:PANSOPHICAL_INSTALL_DIR 'pansophical.exe'
+          & $p init; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $rec = Join-Path $env:RUNNER_TEMP 'rec'
+          & $p record --out $rec -- cmd /c echo hello; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $name = (Get-ChildItem $rec -Directory | Select-Object -First 1).Name
+          & $p verify --out $rec $name; if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & (Join-Path $env:PANSOPHICAL_INSTALL_DIR 'nocfort-adr.exe') version
+      - name: A changed archive is refused
+        shell: bash
+        run: |
+          bad="$RUNNER_TEMP/bad"
+          cp -R "$RUNNER_TEMP/dist" "$bad"
+          for f in "$bad"/*.tar.gz "$bad"/*.zip; do printf 'x' >> "$f"; done
+          cd "$bad"
+          python3 -m http.server 8766 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 2
+          cd "$GITHUB_WORKSPACE"
+          export PANSOPHICAL_BASE_URL=http://127.0.0.1:8766 PANSOPHICAL_INSTALL_DIR="$RUNNER_TEMP/bad-bin"
+          if [ "$RUNNER_OS" = Windows ]; then
+            if pwsh -NoProfile -File install.ps1; then echo "install.ps1 accepted a changed archive"; exit 1; fi
+          else
+            if sh install.sh; then echo "install.sh accepted a changed archive"; exit 1; fi
+          fi
+          test ! -e "$PANSOPHICAL_INSTALL_DIR/pansophical" && test ! -e "$PANSOPHICAL_INSTALL_DIR/pansophical.exe"

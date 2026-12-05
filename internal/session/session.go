@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nocfort-hq/pansophical/internal/vault"
@@ -82,6 +83,10 @@ type Session struct {
 	closed    bool
 	lock      *sessionLock
 	lockErr   error
+	status    *statusWriter
+	// records and written count what the session wrote, for StatusFile.
+	records atomic.Int64
+	written atomic.Int64
 }
 
 // Create makes a new session folder under opts.Out and writes the chain's
@@ -229,7 +234,7 @@ func (s *Session) openPart() error {
 	}
 	s.part++
 	s.file = f
-	s.out = &countingWriter{w: w, n: &s.size}
+	s.out = &countingWriter{w: w, n: &s.size, total: &s.written}
 	s.size = 0
 	s.partStart = s.opts.Clock()
 	return nil
@@ -243,6 +248,12 @@ func EncPartName(n int) string { return PartName(n) + ".enc" }
 
 // Dir is the session folder.
 func (s *Session) Dir() string { return s.dir }
+
+// Counts returns the records this session wrote and the bytes it wrote to
+// parts and blobs. Safe to call at any time.
+func (s *Session) Counts() (records, bytes int64) {
+	return s.records.Load(), s.written.Load()
+}
 
 // Append writes one event, rotating to a new part first when due, and
 // returns the record written.
@@ -259,6 +270,7 @@ func (s *Session) Append(e adr.Event) (adr.Record, error) {
 	if err != nil {
 		return adr.Record{}, fmt.Errorf("session: append: %w", err)
 	}
+	s.records.Add(1)
 	return rec, nil
 }
 
@@ -275,6 +287,7 @@ func (s *Session) Gap(start, end time.Time, dropped int64, reason string) error 
 	if _, err := s.w.Gap(start, end, dropped, reason); err != nil {
 		return fmt.Errorf("session: gap: %w", err)
 	}
+	s.records.Add(1)
 	return nil
 }
 
@@ -337,11 +350,18 @@ func (s *Session) closeFile() error {
 // seals the session as ended unexpectedly.
 func (s *Session) Close(reason string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return ErrClosed
 	}
 	s.closed = true
+	sw := s.status
+	s.mu.Unlock()
+	// Stop the status writer before sealing; it never takes s.mu while
+	// writing, but its last counts are of no use once the session ends.
+	sw.close(s.dir)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var sealErr error
 	if s.needsPart() {
 		sealErr = s.rotateIfDue()
@@ -394,6 +414,7 @@ func (s *Session) PutBlob(role, mediaType string, data []byte) (adr.Blob, error)
 	if err := os.Rename(tmp.Name(), final); err != nil {
 		return adr.Blob{}, errors.Join(fmt.Errorf("session: store blob: %w", err), os.Remove(tmp.Name()))
 	}
+	s.written.Add(int64(len(stored)))
 	return ref, nil
 }
 
@@ -408,13 +429,17 @@ func (w wrappedFile) Truncate(size int64) error {
 }
 
 type countingWriter struct {
-	w io.Writer
-	n *int64
+	w     io.Writer
+	n     *int64
+	total *atomic.Int64
 }
 
 func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	*c.n += int64(n)
+	if c.total != nil {
+		c.total.Add(int64(n))
+	}
 	if err != nil {
 		return n, fmt.Errorf("write: %w", err)
 	}

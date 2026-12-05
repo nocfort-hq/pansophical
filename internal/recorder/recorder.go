@@ -221,6 +221,12 @@ func (r *Recorder) noteDrop(at time.Time, n int64) {
 	r.dropped.Add(n)
 }
 
+// Status returns the queue fill (items waiting, queue size) and the copies
+// lost so far, for the session's status file. Safe to call at any time.
+func (r *Recorder) Status() (queueUsed, queueLimit, dropped int64) {
+	return int64(len(r.queue)), int64(cap(r.queue)), r.Health().Dropped
+}
+
 // Close stops accepting exchanges, writes everything queued and returns
 // once done. Submit must not be called after Close.
 func (r *Recorder) Close() Stats {

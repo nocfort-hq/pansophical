@@ -1,7 +1,5 @@
 # Install
 
-> **Release status.** Pansophical has not had its first release yet. The release candidate `v0.1.0-rc.1` comes first, then `v0.1.0` after a one-week outside trial (decision note 0013). Until then, build it from source (below). The other methods in this page work from the first release.
-
 Every release has static binaries for macOS, Linux and Windows on Intel and Arm. Each one also includes `nocfort-adr`, the standalone verifier. A release carries a SHA-256 checksum file, a cosign signature on that file, an SBOM for each archive and build provenance.
 
 ## One line
@@ -18,12 +16,13 @@ Windows (PowerShell):
 irm https://github.com/nocfort-hq/pansophical/releases/latest/download/install.ps1 | iex
 ```
 
-The script finds your OS and chip, downloads the archive and `checksums.txt`, and stops if the checksum doesn't match. If `cosign` is installed, it also checks the signature. It installs to `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\pansophical`) and never uses `sudo`. It tells you if that folder isn't on your `PATH`.
+The script finds your OS and chip, downloads the archive and `checksums.txt`, and stops if the checksum doesn't match. If `cosign` is installed, it also checks the signature. It installs to `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\pansophical`) and never uses `sudo` or administrator rights. On macOS and Linux it tells you if that folder isn't on your `PATH`; on Windows it adds the folder to your user `PATH`. It ends by printing the version and the next step, `pansophical init`.
 
 | Variable | What it does |
 | --- | --- |
 | `PANSOPHICAL_VERSION` | Install this version, for example `v0.1.0` |
 | `PANSOPHICAL_INSTALL_DIR` | Install here instead |
+| `PANSOPHICAL_BASE_URL` | Download from this address instead of GitHub (a mirror, or a test) |
 
 Read the script first if you like: it is short on purpose.
 
@@ -33,10 +32,18 @@ Read the script first if you like: it is short on purpose.
 | --- | --- |
 | Homebrew (macOS, Linux) | `brew install nocfort-hq/tap/pansophical` |
 | Scoop (Windows) | `scoop bucket add nocfort https://github.com/nocfort-hq/scoop-bucket` then `scoop install pansophical` |
-| Container | `docker run ghcr.io/nocfort-hq/pansophical:0.1.0 version` |
+| Container | `docker run --rm ghcr.io/nocfort-hq/pansophical:0.1.0 version` |
 | Go | `go install github.com/nocfort-hq/pansophical/cmd/pansophical@latest` |
 
-The container is a distroless, non-root image for amd64 and arm64, signed with cosign. It is the image to use for sidecars ([Run as a sidecar](sidecar.md)).
+The container is a distroless, non-root image for amd64 and arm64, signed with cosign. It records to `/recordings` (mount a volume there) and is the image to use for sidecars ([Run as a sidecar](sidecar.md)). To check its signature:
+
+```sh
+cosign verify ghcr.io/nocfort-hq/pansophical:0.1.0 \
+  --certificate-identity "https://github.com/nocfort-hq/pansophical/.github/workflows/release.yml@refs/tags/v0.1.0" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Release candidates (`-rc.N`) are published on GitHub only: they never reach Homebrew, Scoop or the container's `latest` tag.
 
 ## From source
 
@@ -71,5 +78,6 @@ gh attestation verify pansophical_0.1.0_linux_amd64.tar.gz --repo nocfort-hq/pan
 
 ## Upgrade and uninstall
 
+- **After installing:** run `pansophical init`. It makes your keys and checks the recordings folder ([quickstart](quickstart.md)).
 - **Upgrade:** run the install line again, or `brew upgrade pansophical` / `scoop update pansophical`. Recordings and keys are not touched.
 - **Uninstall:** delete the binary (`~/.local/bin/pansophical` and `nocfort-adr`), or `brew uninstall pansophical` / `scoop uninstall pansophical`. Your recordings and keys stay in `~/.pansophical/` until you delete that folder. Keep `keys/recording.key` for as long as you keep recordings: without it, they can't be read.

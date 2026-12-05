@@ -1,7 +1,8 @@
 # GoReleaser v2. Release = static binaries for 6 OS/arch pairs, checksums,
-# CycloneDX SBOMs and a cosign keyless signature on the checksum file.
-# Homebrew tap, Scoop bucket and the ghcr.io image are added before v0.1
-# (they need the homebrew-tap repo and release tokens first).
+# CycloneDX SBOMs, a cosign keyless signature on the checksum file, the
+# install scripts, the Homebrew cask, the Scoop manifest and a signed
+# ghcr.io image (decision note 0013). Releases stay drafts: a person
+# publishes each one.
 version: 2
 
 project_name: pansophical
@@ -51,6 +52,10 @@ archives:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
+  # The install scripts are covered by the signed checksum file too.
+  extra_files:
+    - glob: ./install.sh
+    - glob: ./install.ps1
 
 sboms:
   - artifacts: archive
@@ -70,6 +75,82 @@ signs:
       - "--yes"
     artifacts: checksum
 
+dockers_v2:
+  - id: image
+    ids: [pansophical, nocfort-adr]
+    dockerfile: Dockerfile
+    images:
+      - ghcr.io/nocfort-hq/pansophical
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.title: pansophical
+      org.opencontainers.image.description: Records what an AI agent really did, in signed, tamper-evident files.
+      org.opencontainers.image.source: https://github.com/nocfort-hq/pansophical
+      org.opencontainers.image.url: https://nocfort.com/pansophical/
+      org.opencontainers.image.documentation: https://nocfort.com/pansophical/docs/
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
+
+docker_signs:
+  - cmd: cosign
+    artifacts: manifests
+    args:
+      - sign
+      - "${artifact}@${digest}"
+      - "--yes"
+
+homebrew_casks:
+  - name: pansophical
+    ids: [default]
+    binaries: [pansophical, nocfort-adr]
+    homepage: https://nocfort.com/pansophical/
+    description: Record what an AI agent really did, in signed, tamper-evident files
+    license: Apache-2.0
+    directory: Casks
+    skip_upload: auto  # release candidates never reach the tap
+    commit_author:
+      name: github-actions[bot]
+      email: 41898282+github-actions[bot]@users.noreply.github.com
+    commit_msg_template: "pansophical {{ .Tag }}"
+    repository:
+      owner: nocfort-hq
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    # The binaries are signed by cosign, not by Apple, so lift the
+    # quarantine flag Homebrew sets on a cask download.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/pansophical", "{{ .StagedPath }}/nocfort-adr"]
+          end
+
+scoops:
+  - name: pansophical
+    ids: [default]
+    homepage: https://nocfort.com/pansophical/
+    description: Record what an AI agent really did, in signed, tamper-evident files
+    license: Apache-2.0
+    directory: bucket
+    skip_upload: auto
+    commit_author:
+      name: github-actions[bot]
+      email: 41898282+github-actions[bot]@users.noreply.github.com
+    commit_msg_template: "pansophical {{ .Tag }}"
+    repository:
+      owner: nocfort-hq
+      name: scoop-bucket
+      branch: main
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+
 changelog:
   use: github
   sort: asc
@@ -82,3 +163,7 @@ changelog:
 release:
   draft: true
   prerelease: auto
+  # One-line installers, served at releases/latest/download/install.sh.
+  extra_files:
+    - glob: ./install.sh
+    - glob: ./install.ps1

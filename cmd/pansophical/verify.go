@@ -216,6 +216,7 @@ func sessions(args []string, stdout, stderr io.Writer) int {
 	out := fs.String("out", "", "folder for recordings (default $PANSOPHICAL_OUT or ~/.pansophical/sessions)")
 	var decryptKey listFlag
 	fs.Var(&decryptKey, "decrypt-key", decryptKeyHelp)
+	index := fs.Bool("index", false, "also write index.html in the recordings folder, an offline page linking every report")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return exitUsage
 	}
@@ -223,6 +224,15 @@ func sessions(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		errorf(stderr, "sessions: %v", err)
 		return exitUsage
+	}
+	if *index {
+		path, err := buildIndex(dir, decryptKey, time.Now())
+		if err != nil {
+			errorf(stderr, "sessions: %v", err)
+			return exitUsage
+		}
+		_, err = fmt.Fprintln(stdout, indexSummary(path))
+		return boolCode(err == nil)
 	}
 	keys, err := decryptionKeys(decryptKey)
 	if err != nil {

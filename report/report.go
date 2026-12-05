@@ -101,7 +101,15 @@ var (
 	script   string
 	logoURL  template.URL
 	csp      string
+	// fontFaces declares the embedded Open Sans faces as data: URLs.
+	fontFaces string
 )
+
+// FontFaces returns CSS @font-face rules for the embedded Open Sans
+// (regular and semibold) as data: URLs, for other offline pages that
+// follow the same brand. A page that uses it needs font-src data: in its
+// Content-Security-Policy.
+func FontFaces() string { return fontFaces }
 
 func init() {
 	css := mustRead("assets/style.css")
@@ -109,6 +117,7 @@ func init() {
 		`@font-face{font-family:"Open Sans";font-style:normal;font-weight:600;font-display:swap;src:url(data:font/woff2;base64,%s) format("woff2")}`,
 		base64.StdEncoding.EncodeToString(mustReadBytes("assets/open-sans-400.woff2")),
 		base64.StdEncoding.EncodeToString(mustReadBytes("assets/open-sans-600.woff2")))
+	fontFaces = fonts
 	style = fonts + css
 	script = mustRead("assets/app.js")
 	logoURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(mustReadBytes("assets/logo.svg"))) //nolint:gosec // embedded asset, not data

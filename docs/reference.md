@@ -6,6 +6,8 @@ Every command prints its own flags with `-h`. Flags take one dash or two (`-out`
 
 | Command | What it does |
 | --- | --- |
+| `init [--out DIR] [--no-encrypt] [-- CMD [ARGS]]` | Make the keys that are missing, check the recordings folder, and with CMD run `doctor` ([quickstart](quickstart.md)) |
+| `status [--out DIR] [--json \| --watch]` | List what is recording on this machine now, with counts |
 | `record [flags] -- CMD [ARGS]` | Run CMD with its model calls and traces recorded; exit with CMD's code ([guide](record.md)) |
 | `doctor [flags] -- CMD [ARGS]` | Run CMD as `record` would, record nothing, and say whether it records and what to change ([guide](doctor.md)) |
 | `proxy --upstream [NAME=]URL... [flags]` | Run the model proxy on its own for sidecars and services ([guide](sidecar.md)) |
@@ -107,9 +109,17 @@ Exit codes: 0 ready (or recorded from traces), 1 a change is needed, 2 usage err
 
 ## `sessions`, `seal`, `decrypt`
 
-- `sessions [--out DIR] [--decrypt-key FILE]`.
+- `sessions [--out DIR] [--decrypt-key FILE] [--index]`. `--index` writes `index.html` in the recordings folder: an offline page with a row per recording (start time, agent, events, size, the result of a fresh check) that links to its report or summary. Once it exists, it is rewritten each time a recording ends. It runs no script and loads nothing.
 - `seal [--out DIR] [--key FILE] [--decrypt-key FILE] [--force] [--no-report] SESSION`. `--force` seals a session with no lock file, only when nothing is still writing to it.
 - `decrypt [--decrypt-key FILE] [--out DIR] --to DIR SESSION`. The copy is unencrypted: protect it and delete it when done.
+
+## `init`
+
+`init [--out DIR] [--no-encrypt] [-- CMD [ARGS]]` gets a machine ready for its first recording. It makes the signing key and the recording key if they are missing (never replacing one; `--no-encrypt` skips the recording key, for machines that record with `--no-encrypt` or `--encrypt-to`). It checks that the recordings folder can be written, that the session lock works there and that it outlives the container. With a command, it then runs `doctor` on it. It asks no questions, so it works the same in a script. Exit code 2 if a key or the folder fails.
+
+## `status`
+
+`status [--out DIR] [--json | --watch]` lists the recordings in the folder that are running now or stopped without being sealed: name, state, mode (`record`, `proxy`, `mcp`), agent, process ID, listen address, start time, events, size, queue fill, copies dropped, and whether it is encrypted. It reads a small `status.json` that each running recording rewrites every 2 seconds with counts only (no content) and removes when it ends. A running recording whose file is more than 10 seconds old is shown as `no update for …`. `--json` prints one object with `"status": 1`; `--watch` redraws every 2 seconds until Ctrl-C. It never stops or changes a recording, and it only sees recordings in the folder you point it at on this machine.
 
 ## Finding the recording key
 
