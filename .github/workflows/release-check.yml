@@ -127,7 +127,8 @@ jobs:
           "$PANSOPHICAL_INSTALL_DIR/pansophical" init
           "$PANSOPHICAL_INSTALL_DIR/pansophical" record --out "$RUNNER_TEMP/rec" -- sh -c 'echo hello'
           "$PANSOPHICAL_INSTALL_DIR/pansophical" sessions --out "$RUNNER_TEMP/rec" --index
-          name="$(ls "$RUNNER_TEMP/rec" | grep -E '^[0-9]{8}-' | head -n 1)"
+          name=""
+          for d in "$RUNNER_TEMP"/rec/[0-9]*-*/; do name="$(basename "$d")"; break; done
           "$PANSOPHICAL_INSTALL_DIR/pansophical" verify --out "$RUNNER_TEMP/rec" "$name"
           "$PANSOPHICAL_INSTALL_DIR/nocfort-adr" version
       - name: Install, init and record (Windows)

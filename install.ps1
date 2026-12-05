@@ -19,7 +19,7 @@ $repo = 'https://github.com/nocfort-hq/pansophical'
 $dest = $env:PANSOPHICAL_INSTALL_DIR
 if (-not $dest) { $dest = Join-Path $env:LOCALAPPDATA 'Programs\pansophical' }
 
-function Stop-Install([string]$message) {
+function Exit-Install([string]$message) {
     Write-Error "pansophical install: $message" -ErrorAction Continue
     exit 1
 }
@@ -27,7 +27,7 @@ function Stop-Install([string]$message) {
 switch ($env:PROCESSOR_ARCHITECTURE) {
     'AMD64' { $arch = 'amd64' }
     'ARM64' { $arch = 'arm64' }
-    default { Stop-Install "no release for this chip ($env:PROCESSOR_ARCHITECTURE); build from source: $repo#install" }
+    default { Exit-Install "no release for this chip ($env:PROCESSOR_ARCHITECTURE); build from source: $repo#install" }
 }
 
 if ($env:PANSOPHICAL_BASE_URL) {
@@ -44,21 +44,21 @@ try {
     $ProgressPreference = 'SilentlyContinue'
     $sums = Join-Path $tmp 'checksums.txt'
     try { Invoke-WebRequest -UseBasicParsing -Uri "$base/checksums.txt" -OutFile $sums }
-    catch { Stop-Install "could not download $base/checksums.txt" }
+    catch { Exit-Install "could not download $base/checksums.txt" }
 
     # The checksum file names every archive, so it also tells us the version.
     $pattern = '^([0-9a-f]{64})  (pansophical_([0-9][0-9A-Za-z.+-]*)_windows_' + $arch + '\.zip)$'
     $line = Get-Content $sums | Where-Object { $_ -match $pattern } | Select-Object -First 1
-    if (-not $line) { Stop-Install "no archive for windows/$arch in $base/checksums.txt" }
+    if (-not $line) { Exit-Install "no archive for windows/$arch in $base/checksums.txt" }
     $null = $line -match $pattern
     $want, $archive, $version = $Matches[1], $Matches[2], $Matches[3]
 
     Write-Output "Downloading Pansophical $version for windows/$arch"
     $zip = Join-Path $tmp $archive
     try { Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive" -OutFile $zip }
-    catch { Stop-Install "could not download $base/$archive" }
+    catch { Exit-Install "could not download $base/$archive" }
     $got = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
-    if ($got -ne $want) { Stop-Install "checksum mismatch for $archive (got $got, want $want); nothing was installed" }
+    if ($got -ne $want) { Exit-Install "checksum mismatch for $archive (got $got, want $want); nothing was installed" }
     Write-Output '  ok      SHA-256 matches checksums.txt'
 
     $identity = "$repo/.github/workflows/release.yml@refs/tags/v$version"
@@ -68,7 +68,7 @@ try {
         & cosign verify-blob --certificate "$sums.pem" --signature "$sums.sig" `
             --certificate-identity $identity `
             --certificate-oidc-issuer https://token.actions.githubusercontent.com $sums *> $null
-        if ($LASTEXITCODE -ne 0) { Stop-Install 'cosign signature check failed; nothing was installed' }
+        if ($LASTEXITCODE -ne 0) { Exit-Install 'cosign signature check failed; nothing was installed' }
         Write-Output "  ok      cosign signature from the release workflow for v$version"
     } else {
         Write-Output '  note    cosign is not installed, so the signature was not checked.'
