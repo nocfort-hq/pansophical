@@ -30,8 +30,8 @@ const indexFile = "index.html"
 
 // indexCSS is the page's only style. The page's CSP allows exactly this
 // text by its hash, so the page runs no script and loads nothing.
-const indexCSS = `:root{--ink:#1b1f3b;--muted:#5a5f7a;--bg:#f7f7fb;--card:#fff;--line:#e3e4ee;--brand:#2B358A;--gold:#C9A227;--ok:#1f7a4d;--warn:#b25e00;--bad:#b3261e;--live:#1f5fbf}
-@media (prefers-color-scheme:dark){:root{--ink:#e8e9f3;--muted:#a3a7c2;--bg:#11132a;--card:#1a1d3a;--line:#2c3060;--brand:#8f98e8;--gold:#e0bf52;--ok:#5cc98f;--warn:#f0a050;--bad:#f08a80;--live:#7fb0ff}}
+const indexCSS = `:root{--ink:#1b1f3b;--muted:#5a5f7a;--bg:#f7f7fb;--card:#fff;--line:#e3e4ee;--brand:#1800AD;--gold:#E1B044;--ok:#1f7a4d;--warn:#b25e00;--bad:#b3261e;--live:#1f5fbf}
+@media (prefers-color-scheme:dark){:root{--ink:#e8e9f3;--muted:#a3a7c2;--bg:#11132a;--card:#1a1d3a;--line:#2c3060;--brand:#a9a0ff;--gold:#e1b044;--ok:#5cc98f;--warn:#f0a050;--bad:#f08a80;--live:#7fb0ff}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Open Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
 header{border-bottom:3px solid var(--gold);background:var(--brand);color:#fff;padding:16px}header h1{margin:0;font-size:20px;font-weight:600}header p{margin:4px 0 0;opacity:.85;font-size:13px;overflow-wrap:anywhere}
 main{max-width:1200px;margin:0 auto;padding:16px}.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}

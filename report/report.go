@@ -92,7 +92,7 @@ type Options struct {
 	Now func() time.Time
 }
 
-//go:embed assets/page.html assets/style.css assets/app.js assets/logo.svg assets/open-sans-400.woff2 assets/open-sans-600.woff2
+//go:embed assets/page.html assets/style.css assets/app.js assets/logo.svg assets/logo-ondark.svg assets/open-sans-400.woff2 assets/open-sans-600.woff2
 var assets embed.FS
 
 var (
@@ -118,6 +118,10 @@ func init() {
 		base64.StdEncoding.EncodeToString(mustReadBytes("assets/open-sans-400.woff2")),
 		base64.StdEncoding.EncodeToString(mustReadBytes("assets/open-sans-600.woff2")))
 	fontFaces = fonts
+	// The dark logo is a CSS background (an <img> cannot switch on the theme
+	// from a data: URL), added before the style is hashed for the CSP.
+	darkLogo := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(mustReadBytes("assets/logo-ondark.svg"))
+	css += "@media (prefers-color-scheme:dark){.logo{display:none}.top::before{content:\"\";flex:none;width:33px;height:40px;background:url(" + darkLogo + ") center/contain no-repeat}}\n"
 	style = fonts + css
 	script = mustRead("assets/app.js")
 	logoURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(mustReadBytes("assets/logo.svg"))) //nolint:gosec // embedded asset, not data
