@@ -196,6 +196,8 @@ func checkDurable(out string, require, warn bool, stderr io.Writer) error {
 var testHooks struct {
 	wrapPart  func(io.Writer) io.Writer
 	queueSize int
+	// statusEvery overrides how often status.json is rewritten (0 = default).
+	statusEvery time.Duration
 }
 
 // openRecording checks the options, prunes old recordings if asked,
@@ -320,6 +322,9 @@ func record(args []string, stderr io.Writer) int {
 	}
 
 	px.session = filepath.Base(sess.Dir())
+	sess.StartStatus(session.Status{
+		Mode: "record", Agent: actor.ID, Command: strings.Join(scrub.Args(f.cmd), " "), Listen: px.sup.MainAddr(),
+	}, rec.Status, testHooks.statusEvery)
 	if px.receiver != nil {
 		if old := firstEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"); old != "" {
 			errorf(stderr, "OpenTelemetry traces from this run go to Pansophical instead of %s (use --no-otel to keep your setting)", scrub.String(old))

@@ -5,6 +5,8 @@
 //   node check.js FOLDER
 // where FOLDER holds full.html, redacted.html, summary.html and large.html
 // written by: PANSOPHICAL_BROWSER_FIXTURES=FOLDER go test ./report -run TestWriteBrowserFixtures
+// and index.html (the recordings index, decision note 0013) written by:
+// PANSOPHICAL_BROWSER_FIXTURES=FOLDER go test ./cmd/pansophical -run TestWriteIndexBrowserFixture
 "use strict";
 const path = require("path");
 const { chromium } = require("playwright");
@@ -93,6 +95,24 @@ async function open(ctx, name) {
     console.log("ok large: " + rows + " rows in " + ms + " ms");
   }
   await big.close();
+
+  // The recordings index: rows shown, injected names stay text, no
+  // request and no CSP violation, in light and dark.
+  for (const scheme of ["light", "dark"]) {
+    const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: 390, height: 800 } });
+    const { page, problems } = await open(ctx, "index");
+    const label = "index (" + scheme + ")";
+    const rows = await page.locator("tbody tr").count();
+    if (rows < 2) { fail(label + ": only " + rows + " rows"); }
+    if (!(await page.evaluate(() => document.fonts.check('15px "Open Sans"')))) { fail(label + ": Open Sans not loaded"); }
+    if (await page.locator("tbody img, tbody script").count() !== 0) { fail(label + ": injected markup became elements"); }
+    if (await page.evaluate(() => window.__injected === true)) { fail(label + ": injected script ran"); }
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    if (overflow) { fail(label + ": page scrolls sideways at phone width"); }
+    for (const p of problems) { fail(label + ": " + p); }
+    console.log("ok " + label + " (" + rows + " rows)");
+    await ctx.close();
+  }
   await browser.close();
   if (failed) { console.error(failed + " check(s) failed"); process.exit(1); }
 })().catch((e) => { console.error(e); process.exit(1); });

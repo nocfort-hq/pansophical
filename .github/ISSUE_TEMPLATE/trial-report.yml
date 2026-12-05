@@ -1,0 +1,74 @@
+name: Trial report
+description: Tell us how trying Pansophical went (outside trial, decision note 0013)
+labels: ["trial", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying Pansophical. **Do not attach recordings, full reports, prompts, replies or keys.** If you want to show a run, use `pansophical report --redact` and check it first. See [docs/trial.md](https://github.com/nocfort-hq/pansophical/blob/main/docs/trial.md).
+  - type: input
+    id: minutes
+    attributes:
+      label: Minutes from starting the install to your first recording
+      placeholder: e.g. 6
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed it
+      options:
+        - install.sh (macOS or Linux)
+        - install.ps1 (Windows)
+        - Homebrew
+        - Scoop
+        - Container image
+        - go install
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Output of `pansophical version`
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and chip
+      placeholder: e.g. macOS 26 on Apple silicon, Ubuntu 24.04 on x86-64
+    validations:
+      required: true
+  - type: textarea
+    id: stack
+    attributes:
+      label: Your agent's stack
+      description: Language, framework, model providers, MCP servers, how it runs (a script, a service, a container).
+    validations:
+      required: true
+  - type: dropdown
+    id: recorded
+    attributes:
+      label: Was everything your agent did in the recording?
+      options:
+        - "Yes"
+        - Partly (I will file a coverage gap)
+        - "No"
+    validations:
+      required: true
+  - type: textarea
+    id: confusing
+    attributes:
+      label: What was confusing or slow
+  - type: textarea
+    id: bugs
+    attributes:
+      label: Anything that broke
+      description: Especially anything that lost or damaged a recording, or stopped the install. Include the command and its output, with secrets removed.
+  - type: checkboxes
+    id: call
+    attributes:
+      label: Follow-up
+      options:
+        - label: I am happy to join a 20-minute call about this

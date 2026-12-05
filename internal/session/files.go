@@ -411,6 +411,9 @@ type Info struct {
 	// no sealer has closed the chain yet.
 	Abandoned bool
 	Command   string
+	// Agent is the actor of process_start: the agent name for proxy, the
+	// command's base name for record, the server for mcp.
+	Agent     string
 	ExitCode  *int64
 	Encrypted bool
 	// Locked: encrypted, and the decryption key was not given or does not fit.
@@ -471,6 +474,9 @@ func describe(dir string, keys []*vault.PrivateKey) Info {
 				info.EndReason = b.Reason
 			}
 		case "pansophical.process_start":
+			if rec.Actor != nil {
+				info.Agent = rec.Actor.ID
+			}
 			var b struct {
 				Command []string `json:"command"`
 			}

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-05
+
+First public release.
+
 ### Fixed
 
 - The model proxy no longer cuts off about one streamed reply in a thousand under load. Go's HTTP server closes a request's body once the reply starts if the body was not yet read to its end, and the proxy's upstream transport reads past the last byte to check for the end while it sends the request; when the two met, the upstream connection was dropped mid-reply. The proxy now serves each request full duplex, which also lets an upstream answer before it has read the whole request. Found by the new overhead benchmark (decision note 0010).
@@ -13,6 +17,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Install in one line, release pipeline and outside trial (decision note 0013):
+  - `install.sh` (macOS, Linux) and `install.ps1` (Windows), attached to every release and listed in the signed `checksums.txt`. They find the OS and chip, stop if the archive's SHA-256 does not match, check the cosign signature when cosign is installed, install both binaries to `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\pansophical`) without `sudo` or administrator rights, and print the next step. `PANSOPHICAL_VERSION`, `PANSOPHICAL_INSTALL_DIR` and `PANSOPHICAL_BASE_URL` change what and where.
+  - Homebrew (`brew install nocfort-hq/tap/pansophical`), Scoop (`nocfort-hq/scoop-bucket`) and a signed, distroless, non-root image `ghcr.io/nocfort-hq/pansophical` for amd64 and arm64. Release candidates reach none of them.
+  - A `Release check` workflow on release pull requests and nightly: `goreleaser check`, a snapshot build, the image, shellcheck and PSScriptAnalyzer, and an install, `init`, `record` and `verify` on clean macOS, Linux and Windows runners, plus a check that a changed archive is refused.
+  - Docs: `docs/trial.md`, `docs/releasing.md`, and a trial report issue template.
+- `pansophical init [--out DIR] [--no-encrypt] [-- CMD]`: makes the signing and recording keys that are missing (never replacing one), checks that the recordings folder is writable, that the session lock works there and that it outlives the container, and with a command runs `doctor` on it. It asks no questions.
+- `pansophical status [--out DIR] [--json | --watch]`: lists the recordings running now, or stopped without being sealed, with mode, agent, process, listen address, start time, events, size, queue fill, copies dropped and whether each is encrypted. Each running `record`, `proxy` and `mcp` rewrites a counts-only `status.json` in its session folder every 2 seconds (through a temporary file and a rename) and removes it when it ends. `status` never changes or stops a recording.
+- `pansophical sessions --index` writes `index.html` in the recordings folder: an offline page with a row per recording (start time, agent, events, size, the result of a fresh check, encrypted or not) linking to its report or summary. It runs no script, loads nothing, escapes everything and has a strict Content-Security-Policy. Once it exists, `record`, `proxy`, `mcp` and `seal` rewrite it when a recording ends (not with `--no-report`).
+- `sessions` records each recording's agent (from `process_start`).
 - Gaps found in review (decision note 0012):
   - `--queue-size` (default 1,024) and `--queue-memory` (default 512MiB) on `record` and `proxy`, and `--queue-size` on `mcp`. They set how many copies, and how much memory, can wait for the disk before copies are dropped and counted as a gap. Sizes also accept MiB, GiB and KiB.
   - `pansophical proxy` takes several upstreams as `--upstream NAME=URL`, each served under `/NAME`, so one sidecar records OpenAI and Anthropic together. `/healthz` lists the routes, `pansophical env` prints one variable per route, and `process_start` records them. A single unnamed `--upstream` works as before.

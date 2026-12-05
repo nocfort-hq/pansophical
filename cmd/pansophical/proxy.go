@@ -26,6 +26,7 @@ import (
 	"github.com/nocfort-hq/pansophical/internal/proxy"
 	"github.com/nocfort-hq/pansophical/internal/recorder"
 	"github.com/nocfort-hq/pansophical/internal/scrub"
+	"github.com/nocfort-hq/pansophical/internal/session"
 	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
 )
 
@@ -260,6 +261,7 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		errorf(stderr, "proxy: %v", errors.Join(err, sess.Close("error")))
 		return exitUsage
 	}
+	sess.StartStatus(session.Status{Mode: "proxy", Agent: actor.ID, Listen: l.Addr().String()}, rec.Status, testHooks.statusEvery)
 
 	servers := []*http.Server{{Handler: withHealth(ph, hs), ReadHeaderTimeout: 30 * time.Second}}
 	var receiver *otel.Receiver

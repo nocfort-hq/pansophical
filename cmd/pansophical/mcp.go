@@ -171,6 +171,7 @@ func mcpStdio(argv []string, sess *session.Session, rec *mcp.Recorder, requireRe
 		return exitUsage
 	}
 	start := time.Now()
+	sess.StartStatus(session.Status{Mode: "mcp", Agent: truncateID(filepath.Base(argv[0])), Command: strings.Join(scrub.Args(argv), " ")}, rec.Status, testHooks.statusEvery)
 	if err := mcpStart(sess, "stdio", map[string]any{"command": scrub.Args(argv), "server": truncateID(filepath.Base(argv[0])), "require_record": requireRecord}); err != nil {
 		errorf(stderr, "mcp: %v", err)
 		return exitUsage
@@ -265,6 +266,7 @@ func mcpHTTP(upstream *url.URL, listen string, sess *session.Session, rec *mcp.R
 		errorf(stderr, "mcp: %v", err)
 		return exitUsage
 	}
+	sess.StartStatus(session.Status{Mode: "mcp", Agent: truncateID(upstream.Host), Command: scrub.String(upstream.String()), Listen: l.Addr().String()}, rec.Status, testHooks.statusEvery)
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}
 	go func() { _ = srv.Serve(l) }()
 	_, _ = fmt.Fprintf(stdout, "%s\n", local)

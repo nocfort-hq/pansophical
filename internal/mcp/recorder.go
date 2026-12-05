@@ -170,6 +170,13 @@ func (r *Recorder) Counted() map[string]int64 { return r.counted }
 // Client is the MCP client's name from initialize. Call after Close.
 func (r *Recorder) Client() string { return r.client }
 
+// Status returns the queue fill (messages waiting, queue size) and the
+// messages lost so far, for the session's status file. Safe to call at any
+// time.
+func (r *Recorder) Status() (queueUsed, queueLimit, dropped int64) {
+	return int64(len(r.queue)), int64(cap(r.queue)), r.totalDropped.Load() + r.dropped.Load()
+}
+
 // Healthy reports whether messages can be recorded right now: nothing is
 // being dropped, writes succeed and the queue has room. Safe to call at
 // any time.

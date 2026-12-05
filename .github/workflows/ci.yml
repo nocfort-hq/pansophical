@@ -122,6 +122,7 @@ jobs:
         run: |
           mkdir -p "${RUNNER_TEMP}/fixtures"
           PANSOPHICAL_BROWSER_FIXTURES="${RUNNER_TEMP}/fixtures" go test -count=1 -run '^TestWriteBrowserFixtures$' ./report
+          PANSOPHICAL_BROWSER_FIXTURES="${RUNNER_TEMP}/fixtures" go test -count=1 -run '^TestWriteIndexBrowserFixture$' ./cmd/pansophical
       - name: Install Playwright (pinned by package-lock.json)
         working-directory: test/browser
         run: |
