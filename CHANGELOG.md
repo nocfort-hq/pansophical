@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- Reports and the recordings index use the new NOCFort shield mark and brand colours (indigo and gold), with a light and a dark version of the mark.
+
 ## [0.1.0] - 2026-12-05
 
 First public release.
