@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- `pansophical mcp --http URL` sent requests to `URL` plus a trailing slash (`/mcp` became `/mcp/`). Servers that serve `/mcp` only, such as the official MCP Python SDK's, answered with a redirect to their own address, which took the client around the recorder. The proxy now sends the upstream's URL as written when the client uses the proxy's own URL as the endpoint. Found by the conformance suite (decision note 0014).
+
+### Added
+
+- Conformance suite (decision note 0014): fixture agents on the official OpenAI (Python and Node), Anthropic, MCP, OpenTelemetry and LangChain4j SDKs run under `pansophical record` against a scripted model, and each recording is compared with the tool log the fixture wrote itself: calls, arguments, order, results, model calls (retries included), MCP messages and OpenTelemetry spans, and `verify`. A `conformance` CI job runs it on Linux, macOS and Windows.
+
 ### Changed
 
 - Reports and the recordings index use the new NOCFort shield mark and brand colours (indigo and gold), with a light and a dark version of the mark.

@@ -242,6 +242,43 @@ func TestSingleRouteForOllama(t *testing.T) {
 	}
 }
 
+// A client that uses the proxy's own URL as the endpoint (the MCP proxy
+// hands out exactly that) must reach the upstream's URL as written, with no
+// trailing slash added. Servers such as FastMCP serve /mcp only, and answer
+// /mcp/ with a redirect that sends the client around the recorder.
+func TestSecretOnlyPathReachesUpstreamAsWritten(t *testing.T) {
+	var gotPath, gotQuery string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(up.Close)
+	u, err := url.Parse(up.URL + "/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSink()
+	h, err := New(Options{Secret: secret, Single: &Route{Provider: "mcp", Upstream: u}, Sink: s.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	px := httptest.NewServer(h)
+	t.Cleanup(px.Close)
+	for _, c := range []struct{ suffix, wantPath, wantQuery string }{
+		{"", "/mcp", ""},
+		{"?a=1", "/mcp", "a=1"},
+		{"/", "/mcp/", ""},
+		{"/sub", "/mcp/sub", ""},
+	} {
+		resp := do(t, http.MethodPost, px.URL+"/"+secret+c.suffix, strings.NewReader(`{}`))
+		_ = resp.Body.Close()
+		if gotPath != c.wantPath || gotQuery != c.wantQuery {
+			t.Errorf("client path %q: upstream got %q?%q, want %q?%q", c.suffix, gotPath, gotQuery, c.wantPath, c.wantQuery)
+		}
+		s.next(t)
+	}
+}
+
 func TestCaptureIsCappedButForwardingIsNot(t *testing.T) {
 	big := bytes.Repeat([]byte("a"), 1000)
 	px, s, _ := setup(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

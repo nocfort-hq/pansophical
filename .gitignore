@@ -66,3 +66,8 @@ test-results/
 .idea/
 .vscode/
 *.swp
+
+# Conformance fixtures
+conformance/fixtures/node/node_modules/
+conformance/fixtures/java/target/
+__pycache__/

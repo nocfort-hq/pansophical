@@ -1,0 +1,6 @@
+{
+  "name": "pansophical-conformance-node",
+  "private": true,
+  "type": "module",
+  "dependencies": { "openai": "7.71.0" }
+}
