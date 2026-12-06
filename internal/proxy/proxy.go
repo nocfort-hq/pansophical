@@ -8,6 +8,7 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -144,6 +145,11 @@ func (h *Handler) reverseProxy(r Route) *httputil.ReverseProxy {
 		// Rewrite (not Director) adds no X-Forwarded-* headers of its own.
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
+			if pr.In.URL.Path == "" {
+				// SetURL would join an empty path to "/mcp" as "/mcp/"; many servers answer that
+				// with a redirect that sends the client around the recorder.
+				pr.Out.URL.Path, pr.Out.URL.RawPath = target.Path, target.RawPath
+			}
 			// SetURL sets Host to the upstream's; keep the client's other headers as sent.
 		},
 		Transport:     h.opts.Transport,
@@ -190,14 +196,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.opts.Gate != nil && !h.opts.Gate() {
 		WriteRefused(w)
 		if h.opts.Refused != nil {
-			h.opts.Refused(&Exchange{Provider: provider, Method: r.Method, Path: rest, Upstream: upstream.String(), Start: start, Status: RefusedStatus})
+			h.opts.Refused(&Exchange{Provider: provider, Method: r.Method, Path: cmp.Or(rest, "/"), Upstream: upstream.String(), Start: start, Status: RefusedStatus})
 		}
 		return
 	}
 	ex := &Exchange{
 		Provider:  provider,
 		Method:    r.Method,
-		Path:      rest,
+		Path:      cmp.Or(rest, "/"),
 		Upstream:  upstream.String(),
 		ReqHeader: r.Header.Clone(),
 		Start:     start,
@@ -269,9 +275,8 @@ func (h *Handler) match(u *url.URL) (*httputil.ReverseProxy, string, *url.URL, s
 		p = rest
 	}
 	if h.single != nil {
-		if p == "" {
-			p = "/"
-		}
+		// p is empty when the client used the proxy's own URL as the endpoint:
+		// the request then goes to the upstream's URL as written.
 		return h.single, h.opts.Single.Provider, h.opts.Single.Upstream, p, true
 	}
 	seg, rest, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")

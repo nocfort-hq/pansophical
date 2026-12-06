@@ -1,0 +1,7 @@
+# Official SDKs the conformance fixtures run on. Pinned: a recording must match
+# what these exact versions send. The weekly matrix job (plan P2) tries the newest.
+openai==3.65.0
+anthropic==2.17.0
+mcp==1.30.0
+opentelemetry-sdk==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.1

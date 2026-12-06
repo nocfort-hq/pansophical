@@ -24,3 +24,21 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(test)"
+  - package-ecosystem: npm
+    directory: /conformance/fixtures/node
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(test)"
+  - package-ecosystem: pip
+    directory: /conformance/fixtures/python
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(test)"
+  - package-ecosystem: maven
+    directory: /conformance/fixtures/java
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(test)"

@@ -132,6 +132,42 @@ jobs:
         working-directory: test/browser
         run: node check.js "${RUNNER_TEMP}/fixtures"
 
+  # Conformance (decision note 0014): fixture agents on the official OpenAI,
+  # Anthropic, MCP, OpenTelemetry, Node and LangChain4j SDKs run under
+  # `pansophical record` against a scripted model; the recording must equal
+  # each fixture's own tool log. Uses the Python, Node, Java and Maven that
+  # GitHub's runner images already carry.
+  conformance:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Python fixtures (pinned versions)
+        shell: bash
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/fixtures-venv" || python -m venv "${RUNNER_TEMP}/fixtures-venv"
+          if [ -x "${RUNNER_TEMP}/fixtures-venv/bin/python" ]; then PY="${RUNNER_TEMP}/fixtures-venv/bin/python"; else PY="${RUNNER_TEMP}/fixtures-venv/Scripts/python.exe"; fi
+          "$PY" -m pip install -r conformance/fixtures/python/requirements.txt
+          echo "CONFORMANCE_PYTHON=$PY" >> "$GITHUB_ENV"
+      - name: Node fixture (pinned by package-lock.json)
+        working-directory: conformance/fixtures/node
+        run: npm ci --ignore-scripts
+      - name: Conformance
+        env:
+          CONFORMANCE_REQUIRE: "1"
+        run: go test -count=1 -v ./conformance/
+
   govulncheck:
     runs-on: ubuntu-latest
     permissions:
