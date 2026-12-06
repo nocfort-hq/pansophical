@@ -41,9 +41,10 @@
 <h2 id="h-summary">Summary</h2>
 <dl class="grid">{{range .Counts}}<dt>{{.K}}</dt><dd>{{.V}}</dd>{{end}}</dl>
 {{if .Models}}<h3>Models</h3>
-<div class="scroll"><table><thead><tr><th>Source</th><th>Provider</th><th>Model</th><th class="n">Calls</th><th class="n">Input tokens</th><th class="n">Output tokens</th><th class="n">Errors</th></tr></thead><tbody>
-{{range .Models}}<tr><td>{{.Source}}</td><td>{{.Provider}}</td><td>{{.Model}}</td><td class="n">{{.Calls}}</td><td class="n">{{.In}}</td><td class="n">{{.Out}}</td><td class="n">{{.Errors}}</td></tr>
-{{end}}</tbody></table></div>{{end}}
+<div class="scroll"><table><thead><tr><th>Source</th><th>Provider</th><th>Model</th><th class="n">Calls</th><th class="n">Input tokens</th><th class="n">Output tokens</th>{{if .TokenDetails}}<th class="n">Cached input</th><th class="n">Cache write</th><th class="n">Reasoning</th>{{end}}<th class="n">Errors</th></tr></thead><tbody>
+{{range .Models}}<tr><td>{{.Source}}</td><td>{{.Provider}}</td><td>{{.Model}}</td><td class="n">{{.Calls}}</td><td class="n">{{.InText}}</td><td class="n">{{.OutText}}</td>{{if $.TokenDetails}}<td class="n">{{.CachedText}}</td><td class="n">{{.WriteText}}</td><td class="n">{{.ReasonText}}</td>{{end}}<td class="n">{{.Errors}}</td></tr>
+{{end}}</tbody></table></div>
+<p class="muted">Tokens are as the provider or the app's traces reported them. “Not reported” means the reply carried no count; Pansophical does not estimate. Cached input, cache write and reasoning tokens are shown apart and are not added to the input and output counts; providers differ on whether those counts already include them.</p>{{end}}
 {{if .Tools}}<h3>Tools used</h3>
 <div class="scroll"><table><thead><tr><th>Source</th><th>Tool</th><th class="n">Calls</th></tr></thead><tbody>
 {{range .Tools}}<tr><td>{{.Source}}</td><td><code>{{.Name}}</code></td><td class="n">{{.Calls}}</td></tr>
