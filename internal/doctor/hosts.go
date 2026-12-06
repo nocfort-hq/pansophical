@@ -22,8 +22,12 @@ const (
 	// KindCompatible: an OpenAI-compatible provider: set OPENAI_BASE_URL
 	// to its address before record, and point the client at Pansophical.
 	KindCompatible
+	// KindEndpoint: the OpenAI wire format behind the customer's own
+	// address (Azure OpenAI). The client ignores OPENAI_BASE_URL, so its
+	// endpoint setting must be pointed at Pansophical by hand.
+	KindEndpoint
 	// KindUnreachable: signed or provider-specific requests the v0.1
-	// proxy cannot record (Azure OpenAI, Bedrock, Vertex AI, Gemini API);
+	// proxy cannot record (Bedrock, Vertex AI, Gemini API);
 	// only the app's traces can show them.
 	KindUnreachable
 )
@@ -52,7 +56,7 @@ var providers = []struct {
 	{"api.together.xyz", Provider{Name: "Together AI", Kind: KindCompatible, BaseURL: "https://api.together.xyz/v1"}},
 	{"openrouter.ai", Provider{Name: "OpenRouter", Kind: KindCompatible, BaseURL: "https://openrouter.ai/api/v1"}},
 	{"api.fireworks.ai", Provider{Name: "Fireworks AI", Kind: KindCompatible, BaseURL: "https://api.fireworks.ai/inference/v1"}},
-	{".openai.azure.com", Provider{Name: "Azure OpenAI", Kind: KindUnreachable}},
+	{".openai.azure.com", Provider{Name: "Azure OpenAI", Kind: KindEndpoint}},
 	{"bedrock-runtime.*.amazonaws.com", Provider{Name: "Amazon Bedrock", Kind: KindUnreachable}},
 	{"-aiplatform.googleapis.com", Provider{Name: "Vertex AI", Kind: KindUnreachable}},
 	{"aiplatform.googleapis.com", Provider{Name: "Vertex AI", Kind: KindUnreachable}},

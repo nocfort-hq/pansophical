@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Conformance fixture agent on the official OpenAI Node SDK.
-//   node agent.mjs openai-chat | openai-chat-stream
+//   node agent.mjs openai-chat | openai-chat-stream | azure-chat | azure-chat-stream
 // Every tool it runs is appended to $CONFORMANCE_TOOL_LOG (the answer key).
 import { appendFileSync } from "node:fs";
-import OpenAI from "openai";
+import OpenAI, { AzureOpenAI } from "openai";
 
 const LOG = process.env.CONFORMANCE_TOOL_LOG;
-const stream = process.argv[2] === "openai-chat-stream";
+const mode = process.argv[2];
+const stream = mode.endsWith("-stream");
+const azure = mode.startsWith("azure");
+// A recognisable fake key: the tests search the whole recording for it (it must never be there).
+const SECRET = "sk-conformance-secret-7f3a9c1d5e2b";
 
 function runTool(id, name, args) {
   let output, isError = false;
@@ -24,7 +28,12 @@ const schema = { add: { a: { type: "integer" }, b: { type: "integer" } }, lookup
 const tools = Object.entries(schema).map(([name, properties]) =>
   ({ type: "function", function: { name, description: name, parameters: { type: "object", properties } } }));
 
-const client = new OpenAI({ apiKey: "conformance" });
+// The Azure client ignores OPENAI_BASE_URL, so it is pointed at the proxy by hand, as a customer would.
+const endpoint = process.env.OPENAI_BASE_URL.replace(/\/$/, "").replace(/\/v1$/, "");
+if (azure) delete process.env.OPENAI_BASE_URL; // the Azure client refuses a base URL next to an endpoint
+const client = azure
+  ? new AzureOpenAI({ endpoint, apiKey: SECRET, apiVersion: "2024-10-21", deployment: "scripted" })
+  : new OpenAI({ apiKey: SECRET });
 const messages = [{ role: "user", content: "Use the tools." }];
 for (let step = 0; step < 10; step++) {
   let calls = [], text = "";

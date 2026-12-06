@@ -159,6 +159,8 @@ func advice(p Provider, host string) string {
 		return fmt.Sprintf("%s calls went straight to %s, so the app sets that address itself (case 2 if it is a setting, case 3 if it is in the code). Make the client read %s, which `pansophical record` sets for each run, or point its base URL setting at Pansophical; for a long-running service, run `pansophical proxy --upstream %s` and use the URL it prints.", p.Name, host, env, upstream)
 	case KindCompatible:
 		return fmt.Sprintf("%s calls went straight to %s. Set OPENAI_BASE_URL=%s before `pansophical record`, and make the client read OPENAI_BASE_URL instead of its own address (case 2).", p.Name, host, p.BaseURL)
+	case KindEndpoint:
+		return fmt.Sprintf("%s calls went straight to %s. Its client ignores OPENAI_BASE_URL, so set OPENAI_BASE_URL=https://%s before `pansophical record`, and give the client the proxy's address (read it from OPENAI_BASE_URL, without a trailing /v1) as its azure_endpoint (case 2). For a long-running service, run `pansophical proxy --upstream https://%s` and use the URL it prints.", p.Name, host, host, host)
 	default:
 		return fmt.Sprintf("%s calls (%s) cannot go through the model proxy (case 3). They are recorded from the app's traces if it sends GenAI spans.", p.Name, host)
 	}

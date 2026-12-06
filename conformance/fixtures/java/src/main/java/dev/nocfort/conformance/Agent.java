@@ -59,7 +59,7 @@ public class Agent {
 
     public static void main(String[] args) {
         ChatModel model = OpenAiChatModel.builder()
-                .baseUrl(System.getenv("OPENAI_BASE_URL")).apiKey("conformance").modelName("scripted").build();
+                .baseUrl(System.getenv("OPENAI_BASE_URL")).apiKey("sk-conformance-secret-7f3a9c1d5e2b").modelName("scripted").build();
         Assistant assistant = AiServices.builder(Assistant.class).chatModel(model).tools(new Tools()).build();
         System.out.println(assistant.chat("Use the tools."));
     }

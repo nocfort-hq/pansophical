@@ -49,6 +49,18 @@ type Model struct {
 	mu       sync.Mutex
 	requests int
 	callSeq  int
+	seen     []Seen
+}
+
+// Seen is what one request looked like on arrival: where it went, and which
+// credential headers it carried (values included, so a test can check the
+// key reached the provider; the key is fake).
+type Seen struct {
+	Path   string
+	Query  string
+	APIKey string // the api-key header (Azure OpenAI)
+	Bearer string // the Authorization header
+	XKey   string // the x-api-key header (Anthropic)
 }
 
 // New returns a Model for steps.
@@ -59,6 +71,13 @@ func (m *Model) Requests() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.requests
+}
+
+// Seen returns the requests received so far, in order.
+func (m *Model) Seen() []Seen {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]Seen(nil), m.seen...)
 }
 
 // next returns the step for this request and ids for its calls.
@@ -82,6 +101,10 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
 	}
+	m.mu.Lock()
+	m.seen = append(m.seen, Seen{Path: r.URL.Path, Query: r.URL.RawQuery, APIKey: r.Header.Get("api-key"),
+		Bearer: r.Header.Get("Authorization"), XKey: r.Header.Get("x-api-key")})
+	m.mu.Unlock()
 	var req struct {
 		Model  string `json:"model"`
 		Stream bool   `json:"stream"`

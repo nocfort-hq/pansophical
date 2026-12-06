@@ -12,8 +12,8 @@ Releases are built only by `.github/workflows/release.yml`, from a `v*` tag, in 
 
 ## Each release
 
-1. On `main`, check CI and the latest `Release check` run are green.
-2. Run the real-provider tests on your own machine with the shared test agents, and `scripts/bench.sh` on a quiet machine (target 5 ms p99 added).
+1. On `main`, check CI, the latest `Release check` run and the latest `Conformance matrix` run (weekly, against the previous major and the newest SDKs) are green.
+2. Run the release model check below on your own machine, and `scripts/bench.sh` on a quiet machine (target 5 ms p99 added).
 3. Move the CHANGELOG `Unreleased` entries under a new `## [X.Y.Z] - YYYY-MM-DD` heading, in a pull request.
 4. After it merges, tag the merge commit and push the tag:
 
@@ -29,6 +29,14 @@ Releases are built only by `.github/workflows/release.yml`, from a `v*` tag, in 
 8. The website's Docs sync workflow rebuilds `nocfort.com/pansophical/docs/` from the new tag; run it by hand if it did not start.
 
 Release candidates (`vX.Y.Z-rc.N`) are pre-releases: they skip the tap, the bucket and the image's `latest` tag.
+
+## Release model check
+
+No real-provider test runs in CI. Before each tag, the maintainer runs the shared test agents on a Mac with three real models: one hosted OpenAI model, one hosted Anthropic model and one Ollama model. The scripted replay runs once and must pass fully. For each model, run the support desk, CRM and clinic agents, plus the finance agent on the OpenAI model and the repo assistant on the Anthropic model: 11 runs.
+
+For each run, `pansophical record` the agent, then check the recording against the agent's own `actions.log` (same tool calls, same order, one result each, `verify` intact). The model may choose differently each time, which is fine: the check is that the record equals what happened, not that the model obeyed. A FAIL blocks the release; keep the recording and open an issue. Paste the results table into the release notes with the exact model names. A model that made no tool calls in a run is written as "no calls", not as a pass.
+
+The checklist and the comparison script live in the maintainer's private test lab, not in this repository, because the lab agents hold test data and run against the maintainer's accounts.
 
 ## Pulling a bad release
 

@@ -53,7 +53,8 @@ Usage errors and failed checks exit 2.
 | --- | --- |
 | `api.openai.com`, `api.anthropic.com` | The app sets that address itself. Make the client read `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL`, or point its base URL setting at Pansophical |
 | `api.deepseek.com`, `api.groq.com`, `api.mistral.ai`, `api.together.xyz`, `openrouter.ai`, `api.fireworks.ai` | OpenAI-compatible: set `OPENAI_BASE_URL` to the provider's address (doctor prints it) before `record`, and make the client read it |
-| `*.openai.azure.com`, `bedrock-runtime.*.amazonaws.com`, `*aiplatform.googleapis.com`, `generativelanguage.googleapis.com` | Azure OpenAI, Bedrock, Vertex AI, Gemini API: the model proxy cannot record them. They are recorded from the app's traces if it sends GenAI spans |
+| `*.openai.azure.com` | Azure OpenAI: its client ignores `OPENAI_BASE_URL`. Set `OPENAI_BASE_URL=https://HOST` before `record`, and give the client the proxy's address as its `azure_endpoint` (case 2) |
+| `bedrock-runtime.*.amazonaws.com`, `*aiplatform.googleapis.com`, `generativelanguage.googleapis.com` | Bedrock, Vertex AI, Gemini API: the model proxy cannot record them. They are recorded from the app's traces if it sends GenAI spans |
 
 ### Common base URL settings
 

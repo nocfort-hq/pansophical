@@ -28,7 +28,10 @@ Anything that calls OpenAI, Anthropic, an OpenAI-compatible API or Ollama throug
 Yes: macOS, Linux and Windows, on Intel and Arm.
 
 **What about Azure OpenAI, Gemini, Vertex AI and Bedrock?**
-They are recorded from your app's OpenTelemetry traces. The proxy doesn't parse them.
+Azure OpenAI is recorded by the proxy once you point the client's `azure_endpoint` at it; `pansophical doctor` shows how, and [Supported and tested](compatibility.md) lists what was tried. Gemini, Vertex AI and Bedrock are recorded only from your app's OpenTelemetry traces: the proxy doesn't parse them.
+
+**Which SDKs and versions were tested?**
+[Supported and tested](compatibility.md) lists every client, the versions and what was checked.
 
 **Who can check a recording?**
 Anyone with your public signing key, using `pansophical verify` or the standalone `nocfort-adr verify`. They need the recording key only to read contents.

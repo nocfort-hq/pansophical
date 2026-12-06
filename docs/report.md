@@ -25,6 +25,14 @@ pansophical report --open --to run.html 20261204-101500-1a2b3c4d
 | Redacted | `pansophical report --redact SESSION` | Structure, timings and counts; payloads replaced by their SHA-256 and length, so a reviewer can still match them against the original |
 | Summary | Written on its own after an encrypted recording, as `summary.html` | Models, tools, counts, tokens, timings and failures only. No content, no content hashes, no reported identities |
 
+## What redaction does and does not do
+
+`--redact` is all or nothing. It replaces **every** prompt, reply, tool argument and tool result with its SHA-256 hash and length. You cannot keep some fields (say, order numbers) and hide others (say, email addresses); that needs field-level masking, which is part of NOCFort Tyrant, not Pansophical.
+
+- A hash is for matching, not for secrecy. A short or predictable value (a yes or no, a four-digit code, a known name) can be guessed by hashing candidates and comparing. If a redacted report may reach someone who could guess your values, share the summary instead: it holds no content and no content hashes.
+- Redaction applies to reports. The recording on disk holds the content, so keep it encrypted (the default) and share a report, not the recording.
+- Credential headers (`Authorization`, `x-api-key`, `api-key` and similar) are dropped before anything is written, and the conformance suite checks that a key sent by an SDK never appears in the recording. This holds with or without `--redact`.
+
 ## Where reports go
 
 - **Plain recording:** `report.html` is written into the session folder automatically when the recording ends.

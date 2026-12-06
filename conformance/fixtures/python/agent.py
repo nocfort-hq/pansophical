@@ -3,7 +3,9 @@
 """Conformance fixture agent: a minimal tool loop on an official provider SDK.
 
     python agent.py MODE      MODE: openai-chat, openai-chat-stream, openai-responses,
-                              openai-responses-stream, anthropic, anthropic-stream
+                              openai-responses-stream, anthropic, anthropic-stream,
+                              azure-chat, azure-chat-stream (Azure OpenAI client),
+                              litellm, litellm-stream (LiteLLM as the client library)
 
 It talks to whatever OPENAI_BASE_URL / ANTHROPIC_BASE_URL say (pansophical record
 points them at its proxy, which forwards to the scripted model). Every tool it
@@ -15,6 +17,8 @@ import sys
 
 LOG = os.environ["CONFORMANCE_TOOL_LOG"]
 PROMPT = "Use the tools."
+# A recognisable fake key: the tests search the whole recording for it (it must never be there).
+SECRET = "sk-conformance-secret-7f3a9c1d5e2b"
 
 
 def run_tool(call_id, name, args):
@@ -37,10 +41,19 @@ SCHEMA = {
 }
 
 
-def openai_chat(stream):
+def azure_client():
+    """The Azure OpenAI client. It ignores OPENAI_BASE_URL, so it is pointed at the proxy by hand,
+    the way a customer would set azure_endpoint (the proxy's address is OPENAI_BASE_URL without /v1)."""
+    from openai import AzureOpenAI
+
+    endpoint = os.environ["OPENAI_BASE_URL"].removesuffix("/").removesuffix("/v1")
+    return AzureOpenAI(azure_endpoint=endpoint, api_key=SECRET, api_version="2024-10-21")
+
+
+def openai_chat(stream, azure=False):
     from openai import OpenAI
 
-    client = OpenAI(api_key="conformance")
+    client = azure_client() if azure else OpenAI(api_key=SECRET)
     tools = [{"type": "function", "function": {"name": n, "description": n,
               "parameters": {"type": "object", "properties": p}}} for n, p in SCHEMA.items()]
     msgs = [{"role": "user", "content": PROMPT}]
@@ -75,7 +88,7 @@ def openai_chat(stream):
 def openai_responses(stream):
     from openai import OpenAI
 
-    client = OpenAI(api_key="conformance")
+    client = OpenAI(api_key=SECRET)
     tools = [{"type": "function", "name": n, "description": n,
               "parameters": {"type": "object", "properties": p}} for n, p in SCHEMA.items()]
     items = [{"role": "user", "content": PROMPT}]
@@ -102,7 +115,7 @@ def openai_responses(stream):
 def anthropic_messages(stream):
     import anthropic
 
-    client = anthropic.Anthropic(api_key="conformance")
+    client = anthropic.Anthropic(api_key=SECRET)
     tools = [{"name": n, "description": n, "input_schema": {"type": "object", "properties": p}}
              for n, p in SCHEMA.items()]
     msgs = [{"role": "user", "content": PROMPT}]
@@ -127,6 +140,32 @@ def anthropic_messages(stream):
     raise SystemExit("step limit")
 
 
+def litellm_chat(stream):
+    import litellm
+
+    tools = [{"type": "function", "function": {"name": n, "description": n,
+              "parameters": {"type": "object", "properties": p}}} for n, p in SCHEMA.items()]
+    msgs = [{"role": "user", "content": PROMPT}]
+    base = dict(model="openai/scripted", api_base=os.environ["OPENAI_BASE_URL"], api_key=SECRET, tools=tools,
+                num_retries=0)
+    for _ in range(10):
+        if stream:
+            chunks = list(litellm.completion(messages=msgs, stream=True, **base))
+            m = litellm.stream_chunk_builder(chunks, messages=msgs).choices[0].message
+        else:
+            m = litellm.completion(messages=msgs, **base).choices[0].message
+        calls = [{"id": t.id, "name": t.function.name, "arguments": t.function.arguments} for t in m.tool_calls or []]
+        if not calls:
+            return m.content or ""
+        msgs.append({"role": "assistant", "content": None, "tool_calls": [
+            {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}}
+            for c in calls]})
+        for c in calls:
+            out, _ = run_tool(c["id"], c["name"], json.loads(c["arguments"]))
+            msgs.append({"role": "tool", "tool_call_id": c["id"], "content": out})
+    raise SystemExit("step limit")
+
+
 MODES = {
     "openai-chat": lambda: openai_chat(False),
     "openai-chat-stream": lambda: openai_chat(True),
@@ -134,6 +173,10 @@ MODES = {
     "openai-responses-stream": lambda: openai_responses(True),
     "anthropic": lambda: anthropic_messages(False),
     "anthropic-stream": lambda: anthropic_messages(True),
+    "azure-chat": lambda: openai_chat(False, azure=True),
+    "azure-chat-stream": lambda: openai_chat(True, azure=True),
+    "litellm": lambda: litellm_chat(False),
+    "litellm-stream": lambda: litellm_chat(True),
 }
 
 if __name__ == "__main__":

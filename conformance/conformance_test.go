@@ -78,6 +78,77 @@ func need(t *testing.T, ok bool, why string) {
 	t.Skipf("fixture toolchain missing: %s", why)
 }
 
+// needExtra is need for the heavier optional stacks (LiteLLM). It skips unless
+// CONFORMANCE_REQUIRE_EXTRAS=1, which the weekly matrix and the release check set.
+func needExtra(t *testing.T, ok bool, why string) {
+	t.Helper()
+	if ok {
+		return
+	}
+	if os.Getenv("CONFORMANCE_REQUIRE_EXTRAS") == "1" {
+		t.Fatalf("optional fixture toolchain missing: %s", why)
+	}
+	t.Skipf("optional fixture toolchain missing: %s", why)
+}
+
+// fakeKey is the API key every fixture sends. It must never reach the recording.
+const fakeKey = "sk-conformance-secret-7f3a9c1d5e2b"
+
+// filesWithKey lists the files under dir that contain the fake API key, and
+// how many files it searched.
+func filesWithKey(dir string) (found []string, searched int, err error) {
+	err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path) //nolint:gosec // a file this test made
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		searched++
+		if bytes.Contains(b, []byte(fakeKey)) {
+			found = append(found, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("search %s: %w", dir, err)
+	}
+	return found, searched, nil
+}
+
+// noKeyAnywhere fails if the fake API key appears in any file under dir.
+func noKeyAnywhere(t *testing.T, dir string) {
+	t.Helper()
+	found, searched, err := filesWithKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if searched == 0 {
+		t.Fatalf("no recording files under %s to search", dir)
+	}
+	for _, f := range found {
+		t.Errorf("the API key was written to %s", f)
+	}
+}
+
+// TestKeySearchFindsAKey checks the check: a key in a file is found, a clean folder is not flagged.
+func TestKeySearchFindsAKey(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "clean"), []byte("nothing here"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if found, n, err := filesWithKey(dir); err != nil || len(found) != 0 || n != 1 {
+		t.Fatalf("clean folder: found=%v searched=%d err=%v", found, n, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "leak"), []byte(`{"api-key":"`+fakeKey+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if found, _, err := filesWithKey(dir); err != nil || len(found) != 1 {
+		t.Fatalf("a leaked key was not found: found=%v err=%v", found, err)
+	}
+}
+
 func python() string {
 	if p := os.Getenv("CONFORMANCE_PYTHON"); p != "" {
 		return p
@@ -105,11 +176,14 @@ type run struct {
 	toolLog string // the fixture's own log: the answer key
 	model   *scripted.Model
 	server  *httptest.Server
+	// openaiPath is the path of the provider address given to the agent as
+	// OPENAI_BASE_URL: "/v1" like api.openai.com, or "" like an Azure resource.
+	openaiPath string
 }
 
 func newRun(t *testing.T, steps []scripted.Step) *run {
 	t.Helper()
-	r := &run{t: t, home: t.TempDir(), model: scripted.New(steps)}
+	r := &run{t: t, home: t.TempDir(), model: scripted.New(steps), openaiPath: "/v1"}
 	r.out = filepath.Join(r.home, "sessions")
 	r.toolLog = filepath.Join(r.home, "tool.log")
 	r.server = httptest.NewServer(r.model)
@@ -120,7 +194,7 @@ func newRun(t *testing.T, steps []scripted.Step) *run {
 // newFlakyRun is a run whose provider fails its first n requests with status.
 func newFlakyRun(t *testing.T, steps []scripted.Step, n, status int) (*run, func() int) {
 	t.Helper()
-	r := &run{t: t, home: t.TempDir(), model: scripted.New(steps)}
+	r := &run{t: t, home: t.TempDir(), model: scripted.New(steps), openaiPath: "/v1"}
 	r.out = filepath.Join(r.home, "sessions")
 	r.toolLog = filepath.Join(r.home, "tool.log")
 	h, failures := scripted.FailFirst(r.model, n, status)
@@ -142,7 +216,7 @@ func (r *run) record(flags []string, cmd ...string) (string, error) {
 	c.Env = append(os.Environ(),
 		"PANSOPHICAL_HOME="+r.home,
 		"PANSOPHICAL_OUT=",
-		"OPENAI_BASE_URL="+r.server.URL+"/v1",
+		"OPENAI_BASE_URL="+r.server.URL+r.openaiPath,
 		"ANTHROPIC_BASE_URL="+r.server.URL,
 		"CONFORMANCE_TOOL_LOG="+r.toolLog,
 		"PYTHONUNBUFFERED=1",
@@ -300,6 +374,42 @@ func (r *run) check() {
 	if !rep.Intact() || !rep.Sealed {
 		r.t.Errorf("verify: intact=%v sealed=%v problems=%v", rep.Intact(), rep.Sealed, rep.Problems)
 	}
+	noKeyAnywhere(r.t, r.out)
+}
+
+// checkKeyReachedProvider checks what the provider received: the fake key must have arrived
+// (Pansophical passes keys through) in the header the SDK uses, and an Azure client's
+// deployment path and api-version query must arrive unchanged. Together with noKeyAnywhere:
+// the key goes to the provider and never to disk.
+func (r *run) checkKeyReachedProvider(mode string) {
+	r.t.Helper()
+	seen := r.model.Seen()
+	if len(seen) == 0 {
+		r.t.Fatal("the provider received no requests")
+	}
+	for _, s := range seen {
+		switch {
+		case strings.HasPrefix(mode, "azure"):
+			if s.APIKey != fakeKey {
+				r.t.Errorf("the Azure api-key header did not reach the provider: %q", s.APIKey)
+			}
+			if !strings.HasSuffix(s.Path, "/openai/deployments/scripted/chat/completions") {
+				r.t.Errorf("Azure path changed on the way: %q", s.Path)
+			}
+			if s.Query != "api-version=2024-10-21" {
+				r.t.Errorf("Azure api-version query changed on the way: %q", s.Query)
+			}
+		case strings.HasPrefix(mode, "anthropic"):
+			// Newer Anthropic SDKs send the key as a bearer token, older ones as x-api-key.
+			if s.XKey != fakeKey && s.Bearer != "Bearer "+fakeKey {
+				r.t.Errorf("the key did not reach the provider (x-api-key %q, Authorization %q)", s.XKey, s.Bearer)
+			}
+		default:
+			if s.Bearer != "Bearer "+fakeKey {
+				r.t.Errorf("the Authorization header did not reach the provider: %q", s.Bearer)
+			}
+		}
+	}
 }
 
 func TestSDKFixtures(t *testing.T) {
@@ -315,28 +425,45 @@ func TestSDKFixtures(t *testing.T) {
 		{"openai-responses-stream", []string{"openai"}},
 		{"anthropic", []string{"anthropic"}},
 		{"anthropic-stream", []string{"anthropic"}},
+		// The Azure OpenAI client ignores OPENAI_BASE_URL; the fixture points it at the proxy by hand.
+		{"azure-chat", []string{"openai"}},
+		{"azure-chat-stream", []string{"openai"}},
+		// LiteLLM as the client library (its api_base setting), in the weekly matrix and release check.
+		{"litellm", []string{"litellm"}},
+		{"litellm-stream", []string{"litellm"}},
 	} {
 		t.Run("python/"+c.mode, func(t *testing.T) {
+			if strings.HasPrefix(c.mode, "litellm") {
+				needExtra(t, pyHas(py, c.modules...), "python with litellm (requirements-extra.txt)")
+			}
 			need(t, pyHas(py, c.modules...), "python with "+strings.Join(c.modules, ", "))
 			r := newRun(t, scripted.Standard)
+			if strings.HasPrefix(c.mode, "azure") {
+				r.openaiPath = "" // an Azure resource address has no /v1
+			}
 			out, err := r.record([]string{"--no-encrypt", "--no-otel"}, py, agent, c.mode)
 			if err != nil {
 				t.Fatalf("record failed: %v\n%s", err, out)
 			}
 			r.check()
+			r.checkKeyReachedProvider(c.mode)
 		})
 	}
-	for _, mode := range []string{"openai-chat", "openai-chat-stream"} {
+	for _, mode := range []string{"openai-chat", "openai-chat-stream", "azure-chat", "azure-chat-stream"} {
 		t.Run("node/"+mode, func(t *testing.T) {
 			node, err := exec.LookPath("node")
 			_, statErr := os.Stat(fixtureDir("node", "node_modules", "openai"))
 			need(t, err == nil && statErr == nil, "node with fixtures/node/node_modules (npm ci)")
 			r := newRun(t, scripted.Standard)
+			if strings.HasPrefix(mode, "azure") {
+				r.openaiPath = "" // an Azure resource address has no /v1
+			}
 			out, err := r.record([]string{"--no-encrypt", "--no-otel"}, node, fixtureDir("node", "agent.mjs"), mode)
 			if err != nil {
 				t.Fatalf("record failed: %v\n%s", err, out)
 			}
 			r.check()
+			r.checkKeyReachedProvider(mode)
 		})
 	}
 }

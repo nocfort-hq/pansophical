@@ -23,7 +23,7 @@ When the same model call is seen by both the proxy and a trace, the two are link
 ## What it does not record
 
 - Calls that go straight to a provider without reading the base URL settings and without sending traces. Run `pansophical doctor` to find out whether your app has any, and what one setting fixes it ([Will my app record?](doctor.md)).
-- Azure OpenAI, Gemini API, Vertex AI and Bedrock calls through the proxy. They are recorded from your app's traces when it sends GenAI spans.
+- Gemini API, Vertex AI and Bedrock calls through the proxy. They are recorded from your app's traces when it sends GenAI spans. Azure OpenAI works with one setting ([Supported and tested](compatibility.md)).
 - Anything inside the provider, such as a provider's built-in web search. It shows up only as part of the model call.
 
 ## Promises
