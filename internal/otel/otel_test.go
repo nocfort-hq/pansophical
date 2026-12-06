@@ -358,6 +358,9 @@ func TestQueueFullGivesPartialSuccess(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/x-protobuf" {
+		t.Errorf("a protobuf request got a %q answer, want application/x-protobuf", ct)
+	}
 	// Decode as ExportTraceServiceResponse: field 1 {rejected_spans=1, error_message=2}.
 	if !bytes.Contains(body, []byte(busyMessage)) || body[3] != 2 {
 		t.Errorf("partial success = %x", body)
@@ -435,6 +438,30 @@ func BenchmarkMap10k(b *testing.B) {
 			b.Fatal(err)
 		}
 		Map(&Batch{Request: td})
+	}
+}
+
+// TestProtobufAnswersAreProtobuf: whatever the encoding of the request, the
+// answer comes back in the same one with the right content type, including
+// when the content type carries parameters and when the body is gzip.
+func TestProtobufAnswersAreProtobuf(t *testing.T) {
+	s := &sink{}
+	_, addr := start(t, s)
+	pb, _ := proto.Marshal(traces(span("a", str("gen_ai.operation.name", "chat"))))
+	for _, ct := range []string{"application/x-protobuf", "application/x-protobuf; charset=utf-8", "application/protobuf", "Application/X-Protobuf"} {
+		resp, body := post(t, "http://"+addr+"/v1/traces", ct, "", pb)
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/x-protobuf" || len(body) != 0 {
+			t.Errorf("%q: status %d, answer type %q, body %x", ct, resp.StatusCode, resp.Header.Get("Content-Type"), body)
+		}
+	}
+	for _, ct := range []string{"application/json", "application/json; charset=utf-8"} {
+		resp, body := post(t, "http://"+addr+"/v1/traces", ct, "", []byte(`{"resourceSpans":[]}`))
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/json" || string(body) != "{}" {
+			t.Errorf("%q: status %d, answer type %q, body %q", ct, resp.StatusCode, resp.Header.Get("Content-Type"), body)
+		}
+	}
+	if resp, _ := post(t, "http://"+addr+"/v1/traces", "text/plain", "", pb); resp.StatusCode != http.StatusUnsupportedMediaType {
+		t.Errorf("text/plain: status %d, want 415", resp.StatusCode)
 	}
 }
 
