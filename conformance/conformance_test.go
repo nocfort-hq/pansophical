@@ -605,7 +605,7 @@ func TestLangChain4j(t *testing.T) {
 	_, javaErr := exec.LookPath("java")
 	need(t, err == nil && javaErr == nil, "java and mvn on PATH")
 	r := newRun(t, scripted.Standard)
-	out, err := r.record([]string{"--no-encrypt", "--no-otel"}, mvn, "-q", "-B", "-e", "-f", fixtureDir("java", "pom.xml"), "exec:java")
+	out, err := r.record([]string{"--no-encrypt", "--no-otel"}, mvn, "-q", "-B", "-e", "-f", fixtureDir("java", "pom.xml"), "compile", "exec:java")
 	if err != nil {
 		t.Fatalf("record failed: %v\n%s", err, out)
 	}
