@@ -11,6 +11,18 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <langchain4j.version>1.22.0</langchain4j.version>
   </properties>
+  <dependencyManagement>
+    <dependencies>
+      <!-- Jackson versions with published advisories are pulled in by LangChain4j; use fixed ones (decision note 0019). -->
+      <dependency>
+        <groupId>com.fasterxml.jackson</groupId>
+        <artifactId>jackson-bom</artifactId>
+        <version>2.22.3</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
   <dependencies>
     <dependency>
       <groupId>dev.langchain4j</groupId>
