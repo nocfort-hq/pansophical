@@ -51,7 +51,7 @@
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
-        <version>3.5.0</version>
+        <version>3.8.0</version>
         <configuration><mainClass>dev.nocfort.conformance.Agent</mainClass></configuration>
       </plugin>
     </plugins>
