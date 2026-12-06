@@ -1,0 +1,3 @@
+# Optional stacks, installed by the weekly matrix and the release check (not every pull request).
+# Pinned for the same reason as requirements.txt.
+litellm==1.112.2

@@ -1,0 +1,73 @@
+name: Conformance matrix
+
+# Decision note 0015: the conformance suite (note 0014) also runs against the
+# previous major and the newest release of each provider SDK, and with LiteLLM,
+# so an SDK update that changes what goes on the wire is found within a week,
+# not by a customer. The per-PR suite stays on pinned versions.
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: conformance-matrix
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    name: sdk ${{ matrix.sdk }}
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [pinned, previous, latest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Python fixtures
+        env:
+          SDK: ${{ matrix.sdk }}
+        run: |
+          fx=conformance/fixtures/python
+          python3 -m venv "${RUNNER_TEMP}/venv"
+          PY="${RUNNER_TEMP}/venv/bin/python"
+          # Everything but the two SDKs under test stays pinned.
+          grep -vE '^(openai|anthropic)==' "$fx/requirements.txt" | grep -v '^#' > "${RUNNER_TEMP}/others.txt"
+          openai_major="$(sed -nE 's/^openai==([0-9]+)\..*/\1/p' "$fx/requirements.txt")"
+          anthropic_major="$(sed -nE 's/^anthropic==([0-9]+)\..*/\1/p' "$fx/requirements.txt")"
+          case "$SDK" in
+            pinned)   "$PY" -m pip install -r "$fx/requirements.txt" -r "$fx/requirements-extra.txt" ;;
+            previous) "$PY" -m pip install -r "${RUNNER_TEMP}/others.txt" -r "$fx/requirements-extra.txt" \
+                        "openai<${openai_major}" "anthropic<${anthropic_major}" ;;
+            latest)   "$PY" -m pip install -r "${RUNNER_TEMP}/others.txt" -r "$fx/requirements-extra.txt" \
+                        openai anthropic
+                      "$PY" -m pip install --upgrade litellm ;;
+          esac
+          "$PY" -m pip list --format=freeze | grep -iE '^(openai|anthropic|litellm|mcp|opentelemetry-sdk)==' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "CONFORMANCE_PYTHON=$PY" >> "$GITHUB_ENV"
+      - name: Node fixture
+        working-directory: conformance/fixtures/node
+        env:
+          SDK: ${{ matrix.sdk }}
+        run: |
+          npm ci --ignore-scripts
+          major="$(node -p 'require("./package.json").dependencies.openai.split(".")[0]')"
+          case "$SDK" in
+            previous) npm install --no-save --ignore-scripts "openai@<${major}" ;;
+            latest)   npm install --no-save --ignore-scripts openai@latest ;;
+          esac
+          echo "openai (node) $(node -p 'require("openai/package.json").version')" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Conformance
+        env:
+          CONFORMANCE_REQUIRE: "1"
+          CONFORMANCE_REQUIRE_EXTRAS: "1"
+        run: go test -count=1 -v ./conformance/

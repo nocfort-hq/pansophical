@@ -12,8 +12,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Conformance suite (decision note 0014): fixture agents on the official OpenAI (Python and Node), Anthropic, MCP, OpenTelemetry and LangChain4j SDKs run under `pansophical record` against a scripted model, and each recording is compared with the tool log the fixture wrote itself: calls, arguments, order, results, model calls (retries included), MCP messages and OpenTelemetry spans, and `verify`. A `conformance` CI job runs it on Linux, macOS and Windows.
 
+- Conformance suite: Azure OpenAI clients (Python and Node) and LiteLLM are now covered; every run also checks that the API key reached the provider and was never written to the recording. A weekly `Conformance matrix` job runs the suite against the previous major and the newest release of each SDK (decision note 0015).
+- `docs/compatibility.md`: a "Supported and tested" table.
+
 ### Changed
 
+- `pansophical doctor` now tells Azure OpenAI users how to record it (point `azure_endpoint` at the proxy) instead of saying the proxy cannot. The conformance suite showed the proxy handles Azure's paths, `api-version` query and `api-key` header unchanged. Bedrock, Vertex AI and Gemini remain unsupported.
+- Docs: `--redact` is described as all or nothing, with its limits.
 - Reports and the recordings index use the new NOCFort shield mark and brand colours (indigo and gold), with a light and a dark version of the mark.
 
 ## [0.1.0] - 2026-12-05

@@ -59,6 +59,8 @@ func TestDiagnose(t *testing.T) {
 			[]string{"went around Pansophical (case 2)", "ANTHROPIC_BASE_URL", "straight to api.anthropic.com"}},
 		{"compatible", Observation{Direct: map[string]int{"api.deepseek.com:443": 1}}, StatusSkips, false, 2,
 			[]string{"OPENAI_BASE_URL=https://api.deepseek.com/v1"}},
+		{"azure openai", Observation{Direct: map[string]int{"myco.openai.azure.com:443": 2}}, StatusSkips, false, 2,
+			[]string{"Azure OpenAI", "OPENAI_BASE_URL=https://myco.openai.azure.com", "azure_endpoint"}},
 		{"bedrock with traces", Observation{Direct: map[string]int{"bedrock-runtime.eu-west-1.amazonaws.com:443": 4}, ModelSpans: 3, GenAISpans: 5, Spans: 9}, StatusSkips, false, 3,
 			[]string{"case 3", "3 GenAI model-call span(s)", "cannot go through the model proxy"}},
 		{"traces only", Observation{Direct: map[string]int{}, ModelSpans: 2, GenAISpans: 2, Spans: 2}, StatusTraces, true, 3,

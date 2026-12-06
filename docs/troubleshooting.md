@@ -6,7 +6,8 @@ Run `pansophical doctor -- <your start command>`. It tells you whether calls wen
 
 - The client has its own base URL setting and ignores `OPENAI_BASE_URL` (LangChain4j, Spring AI, LiteLLM, n8n). Point that setting at the proxy.
 - The address is written in the code. Change it to read the environment variable.
-- The provider is Azure OpenAI, Gemini, Vertex AI or Bedrock. The proxy can't record these; turn on your framework's OpenTelemetry GenAI instrumentation and they are recorded from traces.
+- The provider is Azure OpenAI. Its client ignores `OPENAI_BASE_URL`: set `OPENAI_BASE_URL=https://YOUR-RESOURCE.openai.azure.com` before `record` and use the proxy's address as `azure_endpoint` ([Supported and tested](compatibility.md)).
+- The provider is Gemini, Vertex AI or Bedrock. The proxy can't record these; turn on your framework's OpenTelemetry GenAI instrumentation and they are recorded from traces.
 
 ## "could not be recorded" at the end of a run
 
