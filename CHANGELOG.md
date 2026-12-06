@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A sealing run killed half way no longer leaves a half-written part that `verify` reports as damage and that sealing again could not repair. The sealer now writes its part under a temporary name and moves it into place when complete (decision note 0018).
+- Recording keys are written whole or not at all (temporary file, then move), a rotation killed half way can be run again to finish instead of failing on the leftovers, and a recording key missing its public copy gets it back on the next start.
+- When a provider cut a stream off, the recording said "client went away during the response". It now records the provider's read error.
+- Time-based rotation after a clock that ran years ahead was corrected: it now counts from the corrected time instead of waiting for the clock to reach the old time again.
 - `pansophical mcp --http URL` sent requests to `URL` plus a trailing slash (`/mcp` became `/mcp/`). Servers that serve `/mcp` only, such as the official MCP Python SDK's, answered with a redirect to their own address, which took the client around the recorder. The proxy now sends the upstream's URL as written when the client uses the proxy's own URL as the endpoint. Found by the conformance suite (decision note 0014).
 
 ### Added
@@ -18,6 +22,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Load and soak tests (decision note 0017): many sessions at once, a 1 GiB session, a long stream and hours-long soaks, each checking that every call is recorded and that memory and open files stop growing. A weekly `Soak` workflow runs them; `scripts/soak.sh` runs the 24-hour soak before a release.
 - Linux Arm64 now runs the unit tests and the conformance suite on every pull request. The release check starts the container image, records through it and verifies the recording outside the container.
+
+- Chaos tests (decision note 0018): provider faults (reset, cut-off and stalled streams, slow answers, garbage, a provider that is down), wall clock jumps, kills at random moments under load, kills of the sealer at every step, kills during key rotation, and a weekly and per-pull-request out-of-memory kill of the container image.
 
 ### Changed
 

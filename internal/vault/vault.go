@@ -163,17 +163,31 @@ func WriteKeyPair(privPath, pubPath string, k *PrivateKey) error {
 	return nil
 }
 
+// writeNew creates path with data and never replaces an existing file. The
+// bytes go to path+".tmp" first and are moved into place whole, so a kill
+// during the write leaves no half-written key under its real name (decision
+// note 0018); a leftover temporary file from an earlier kill is replaced.
 func writeNew(path string, data []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode) //nolint:gosec // path chosen by the user
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("create %s: %w", path, os.ErrExist)
+	}
+	tmp := path + ".tmp"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove the leftover %s: %w", tmp, err)
+	}
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode) //nolint:gosec // path chosen by the user
 	if err != nil {
-		return fmt.Errorf("create %s: %w", path, err)
+		return fmt.Errorf("create %s: %w", tmp, err)
 	}
 	_, werr := f.Write(data)
 	if werr == nil {
 		werr = f.Sync()
 	}
 	if err := errors.Join(werr, f.Close()); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
+		return errors.Join(fmt.Errorf("write %s: %w", tmp, err), os.Remove(tmp))
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return errors.Join(fmt.Errorf("move %s into place: %w", path, err), os.Remove(tmp))
 	}
 	return nil
 }
@@ -183,6 +197,11 @@ func writeNew(path string, data []byte, mode os.FileMode) error {
 func LoadOrCreate(privPath, pubPath string) (k *PrivateKey, created bool, err error) {
 	k, err = ReadPrivateKeyFile(privPath)
 	if err == nil {
+		// A rotation killed between its two writes leaves the private key
+		// without its public copy: put it back.
+		if _, serr := os.Stat(pubPath); errors.Is(serr, os.ErrNotExist) {
+			_ = writeNew(pubPath, k.Public().MarshalPEM(), 0o644)
+		}
 		return k, false, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {

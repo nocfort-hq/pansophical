@@ -1,0 +1,117 @@
+name: Chaos
+
+# Decision note 0018: the one fault the Go tests cannot cause: the kernel
+# killing Pansophical for using too much memory. The image runs with a memory
+# limit that sustained traffic exceeds; the container must be OOM-killed, the
+# next start must seal what it left behind, and the recording must verify.
+# The other chaos tests (killed proxy, killed sealer, killed key rotation,
+# provider faults, clock jumps) run in the normal test job.
+on:
+  pull_request:
+    paths:
+      - cmd/**
+      - internal/**
+      - nocfort-adr/**
+      - Dockerfile
+      - go.mod
+      - .github/workflows/chaos.yml
+  schedule:
+    - cron: "23 4 * * 0"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: chaos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  oom-kill:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the image
+        run: |
+          set -euo pipefail
+          ctx="${RUNNER_TEMP}/ctx"
+          mkdir -p "$ctx/linux/amd64"
+          CGO_ENABLED=0 go build -trimpath -o "$ctx/linux/amd64/pansophical" ./cmd/pansophical
+          CGO_ENABLED=0 go build -trimpath -o "$ctx/linux/amd64/nocfort-adr" ./nocfort-adr/cmd/nocfort-adr
+          CGO_ENABLED=0 go build -trimpath -o "${RUNNER_TEMP}/pansophical-host" ./cmd/pansophical
+          cp Dockerfile "$ctx/"
+          docker build --platform linux/amd64 -t pansophical:chaos "$ctx"
+      - name: Out-of-memory kill, then seal and verify
+        run: |
+          set -euo pipefail
+          go build -o "${RUNNER_TEMP}/scripted-server" ./conformance/cmd/scripted-server
+          "${RUNNER_TEMP}/scripted-server" -addr 127.0.0.1:18099 &
+          for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:18099/ && break; sleep 1; done
+          rec="${RUNNER_TEMP}/oom-rec"
+          mkdir -p "$rec"
+          chmod 777 "$rec"
+          run_proxy() { # name, extra docker flags...
+            local name="$1"; shift
+            docker run -d --name "$name" --network host --user "$(id -u):$(id -g)" \
+              -e PANSOPHICAL_HOME=/recordings/home -v "$rec:/recordings" "$@" \
+              pansophical:chaos proxy --upstream http://127.0.0.1:18099/v1 --listen 127.0.0.1:18080
+            for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:18080/ && return 0; sleep 1; done
+            docker logs "$name"; return 1
+          }
+
+          # A body of about 4 MiB, sent by many clients at once, faster than
+          # the recorder can write: copies pile up in memory until the limit.
+          python3 - "${RUNNER_TEMP}/big.json" <<'PY'
+          import sys
+          open(sys.argv[1], "w").write('{"model":"m","messages":[{"role":"user","content":"' + "a" * (4 * 1024 * 1024) + '"}]}')
+          PY
+          run_proxy pans --memory=96m --memory-swap=96m
+          loops=()
+          for _ in $(seq 1 24); do
+            ( while [ "$(docker inspect -f '{{.State.Running}}' pans)" = true ]; do
+                curl -s -o /dev/null -m 20 --data-binary "@${RUNNER_TEMP}/big.json" -H 'Content-Type: application/json' \
+                  http://127.0.0.1:18080/chat/completions || true
+              done ) &
+            loops+=("$!")
+          done
+          for _ in $(seq 1 120); do
+            [ "$(docker inspect -f '{{.State.Running}}' pans)" = true ] || break
+            sleep 1
+          done
+          # Wait for the clients only; the scripted server runs until the job ends.
+          wait "${loops[@]}" || true
+          oom="$(docker inspect -f '{{.State.OOMKilled}}' pans)"
+          code="$(docker inspect -f '{{.State.ExitCode}}' pans)"
+          echo "OOMKilled=$oom exit=$code"
+          # The test only means something if the fault really happened.
+          test "$oom" = true
+          docker rm pans >/dev/null
+
+          # The next start seals the session the dead container left.
+          run_proxy pans2
+          for _ in $(seq 1 30); do
+            docker logs pans2 2>&1 | grep -q "ended unexpectedly" && break
+            sleep 1
+          done
+          docker stop -t 30 pans2
+          docker logs pans2
+          docker logs pans2 2>&1 | grep -q "ended unexpectedly"
+
+          keys="$rec/home/keys"
+          pansophical="${RUNNER_TEMP}/pansophical-host"
+          sessions=0
+          for d in "$rec"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-*; do
+            name="$(basename "$d")"
+            sessions=$((sessions + 1))
+            "$pansophical" verify --json --out "$rec" --key "$keys/default.pub" --decrypt-key "$keys/recording.key" "$name" | tee "${RUNNER_TEMP}/verify-$name.json"
+          done
+          echo "sessions: $sessions"
+          test "$sessions" -ge 2
+          grep -l '"end_reason": *"ended_unexpectedly"' "${RUNNER_TEMP}"/verify-*.json
