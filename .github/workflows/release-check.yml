@@ -61,6 +61,42 @@ jobs:
           docker build --platform linux/amd64 -t pansophical:check "$ctx"
           docker run --rm pansophical:check version
           test "$(docker inspect -f '{{.Config.User}}' pansophical:check)" = "nonroot:nonroot"
+      - name: Image end to end (proxy in the container, recording on a volume, verified outside)
+        run: |
+          set -euo pipefail
+          go build -o "${RUNNER_TEMP}/scripted-server" ./conformance/cmd/scripted-server
+          "${RUNNER_TEMP}/scripted-server" -addr 127.0.0.1:18099 &
+          for _ in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:18099/ && break; sleep 1; done
+          rec="${RUNNER_TEMP}/container-rec"
+          mkdir -p "$rec"
+          # The volume belongs to the runner user, so the container runs as that user.
+          docker run -d --name pans --network host --user "$(id -u):$(id -g)" \
+            -e PANSOPHICAL_HOME=/recordings/home -v "$rec:/recordings" \
+            pansophical:check proxy --upstream http://127.0.0.1:18099/v1 --listen 127.0.0.1:18080
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:18080/healthz >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:18080/healthz
+          fake_key="sk-fake-$RANDOM$RANDOM$RANDOM"
+          for _ in $(seq 1 20); do
+            curl -fsS -X POST http://127.0.0.1:18080/chat/completions \
+              -H 'Content-Type: application/json' -H "Authorization: Bearer ${fake_key}" \
+              -d '{"model":"scripted","messages":[{"role":"user","content":"hi"}]}' >/dev/null
+          done
+          docker stop -t 30 pans
+          docker logs pans
+          keys="$rec/home/keys"
+          pansophical=dist/pansophical_linux_amd64_v1/pansophical
+          name=""
+          for d in "$rec"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-*; do
+            name="$(basename "$d")"
+            break
+          done
+          test -n "$name"
+          "$pansophical" verify --out "$rec" --key "$keys/default.pub" --decrypt-key "$keys/recording.key" "$name"
+          "$pansophical" decrypt --out "$rec" --decrypt-key "$keys/recording.key" --to "${RUNNER_TEMP}/container-plain" "$name"
+          calls="$(cat "${RUNNER_TEMP}"/container-plain/part-*.jsonl | python3 -c 'import json,sys; print(sum(1 for l in sys.stdin if json.loads(l).get("type")=="pansophical.model_call"))')"
+          echo "model calls recorded in the container: $calls"
+          test "$calls" = 20
+          if grep -rq "$fake_key" "${RUNNER_TEMP}/container-plain"; then echo "the API key was written to the recording"; exit 1; fi
       - name: Cask and Scoop manifest were generated
         run: |
           test -f dist/homebrew/Casks/pansophical.rb

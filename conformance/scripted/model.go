@@ -42,9 +42,11 @@ var Standard = []Step{
 }
 
 // Model serves a script. Each request takes the next step; requests after
-// the last step get the last step again.
+// the last step get the last step again, or start over when the model was
+// made with NewCycling.
 type Model struct {
 	steps []Step
+	cycle bool
 
 	mu       sync.Mutex
 	requests int
@@ -66,6 +68,11 @@ type Seen struct {
 // New returns a Model for steps.
 func New(steps []Step) *Model { return &Model{steps: steps} }
 
+// NewCycling returns a Model that replays steps from the start when it reaches
+// the end, for load and soak runs that make far more requests than any script
+// has steps.
+func NewCycling(steps []Step) *Model { return &Model{steps: steps, cycle: true} }
+
 // Requests is how many model requests were served.
 func (m *Model) Requests() int {
 	m.mu.Lock()
@@ -85,6 +92,9 @@ func (m *Model) next() (Step, []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	i := min(m.requests, len(m.steps)-1)
+	if m.cycle {
+		i = m.requests % len(m.steps)
+	}
 	m.requests++
 	st := m.steps[i]
 	ids := make([]string, len(st.Calls))

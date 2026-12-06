@@ -13,7 +13,7 @@ Releases are built only by `.github/workflows/release.yml`, from a `v*` tag, in 
 ## Each release
 
 1. On `main`, check CI, the latest `Release check` run and the latest `Conformance matrix` run (weekly, against the previous major and the newest SDKs) are green.
-2. Run the release model check below on your own machine, and `scripts/bench.sh` on a quiet machine (target 5 ms p99 added).
+2. Run the release model check below on your own machine, `scripts/bench.sh` on a quiet machine (target 5 ms p99 added), and the 24-hour soak with `scripts/soak.sh` (about 8 GB of free disk; it keeps the machine awake and writes `soak.csv` and `summary.txt`). The soak must pass: every call recorded, `verify` intact, and memory and open files flat. Also check the latest weekly `Soak` run on `main` (load, 5-hour soak, 2-hour stream) is green.
 3. Move the CHANGELOG `Unreleased` entries under a new `## [X.Y.Z] - YYYY-MM-DD` heading, in a pull request.
 4. After it merges, tag the merge commit and push the tag:
 

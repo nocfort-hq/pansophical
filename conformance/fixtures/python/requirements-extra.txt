@@ -1,3 +1,4 @@
-# Optional stacks, installed by the weekly matrix and the release check (not every pull request).
+# Optional stacks, installed by the pull request job, the weekly matrix and the release check
+# (decision note 0016). Kept apart from requirements.txt so a contributor can skip them locally.
 # Pinned for the same reason as requirements.txt.
 litellm==1.112.2

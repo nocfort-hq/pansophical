@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Conformance suite: Azure OpenAI clients (Python and Node) and LiteLLM are now covered; every run also checks that the API key reached the provider and was never written to the recording. A weekly `Conformance matrix` job runs the suite against the previous major and the newest release of each SDK (decision note 0015).
 - `docs/compatibility.md`: a "Supported and tested" table.
+- The `conformance` CI job now installs LiteLLM and requires its tests on every pull request on Linux, instead of only in the weekly matrix (decision note 0016). macOS and Windows keep skipping those two tests.
+
+- Load and soak tests (decision note 0017): many sessions at once, a 1 GiB session, a long stream and hours-long soaks, each checking that every call is recorded and that memory and open files stop growing. A weekly `Soak` workflow runs them; `scripts/soak.sh` runs the 24-hour soak before a release.
+- Linux Arm64 now runs the unit tests and the conformance suite on every pull request. The release check starts the container image, records through it and verifies the recording outside the container.
 
 ### Changed
 

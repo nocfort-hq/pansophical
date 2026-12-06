@@ -25,7 +25,16 @@ What Pansophical records, which SDKs and versions each row was tested with, and 
 
 ## Systems
 
-The conformance suite runs on every pull request on Linux (x86-64), macOS (Arm) and Windows (x86-64). Pansophical also builds for the Intel and Arm variants of each; those are not run in the suite.
+The conformance suite and the unit tests run on every pull request on Linux (x86-64 and Arm64), macOS (Arm) and Windows (x86-64). Before each release the container image is also started on a clean runner, sent traffic through its proxy, and its recording is verified and decrypted outside the container. The Windows installer and the Scoop manifest are installed on a clean Windows runner by the release check. macOS on Intel and Windows on Arm are built but not run.
+
+## Load and long runs
+
+Numbers measured on a 4-core Linux machine with a stand-in model, so treat them as a guide and not a promise ([decision note 0017](decisions/0017-load-soak-and-platform-runs.md)):
+
+- The recorder copies each request and response to a queue and writes them behind the agent. The agent is never held up by it. If an agent sends faster than the recorder can write, the queue grows up to `--queue-memory` (512 MiB by default), then copies are dropped and the recording marks each one as a gap. `pansophical record` prints how many.
+- Paced at 8 to 16 MiB/s of request bodies, the recorder stayed near 80 MiB of memory. At about 32 MiB/s it reached about 300 MiB. Unpaced at about 66 MiB/s it filled the queue and dropped copies. Typical agent traffic is far below this.
+- Every week, 50 sessions at once, a 1 GiB session and a 5-hour run check that recordings stay complete and that memory and open files stop growing. Before each release the maintainer runs a 24-hour soak.
+- Memory was not measured on Windows.
 
 ## What "tested" does not mean
 

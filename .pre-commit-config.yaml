@@ -26,6 +26,6 @@ repos:
         files: ^\.github/workflows/
       - id: dco-signoff
         name: DCO sign-off present
-        entry: sh -c 'grep -q "^Signed-off-by: " "$1" || { echo "Missing Signed-off-by. Commit with git commit -s"; exit 1; }' --
+        entry: sh -c 'grep -q "^Signed-off-by:" "$1" || { echo "Missing Signed-off-by. Commit with git commit -s"; exit 1; }' --
         language: system
         stages: [commit-msg]
