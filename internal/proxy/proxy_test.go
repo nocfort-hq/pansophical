@@ -324,8 +324,38 @@ func TestClientCancel(t *testing.T) {
 	cancel()
 	_ = resp.Body.Close()
 	ex := s.next(t)
-	if ex.Err == "" {
-		t.Errorf("cancel not recorded: %+v", ex)
+	if !strings.Contains(ex.Err, "client") {
+		t.Errorf("cancel not recorded as the client's doing: %q", ex.Err)
+	}
+}
+
+// A provider that drops the connection half way through a stream is not
+// the agent's doing, and the record must not say so (decision note 0018).
+func TestProviderCutsStreamOff(t *testing.T) {
+	px, s, _ := setup(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: a\n\n")
+		w.(http.Flusher).Flush()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}), Options{})
+	resp, err := http.Post(px.URL+"/"+secret+"/openai/chat/completions", "application/json", strings.NewReader("{}")) //nolint:noctx // local test server
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr == nil {
+		t.Error("the agent was not told the stream broke")
+	}
+	ex := s.next(t)
+	if ex.Err == "" || strings.Contains(ex.Err, "client") {
+		t.Errorf("error = %q, want the provider's read error", ex.Err)
+	}
+	if string(ex.RespBody) != "data: a\n\n" {
+		t.Errorf("captured %q", ex.RespBody)
 	}
 }
 

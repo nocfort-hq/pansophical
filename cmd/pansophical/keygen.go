@@ -70,6 +70,9 @@ func keygenCommand(args []string, stdout, stderr io.Writer) int {
 // G4). It returns the new private key path.
 func retireRecordingKey(privPath, pubPath string) (string, error) {
 	k, err := vault.ReadPrivateKeyFile(privPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return finishRetire(privPath, pubPath)
+	}
 	if err != nil {
 		return "", fmt.Errorf("no recording key to rotate: %w", err)
 	}
@@ -91,4 +94,38 @@ func retireRecordingKey(privPath, pubPath string) (string, error) {
 		return "", errors.Join(fmt.Errorf("keep the old public key: %w", err), os.Rename(oldPriv, privPath))
 	}
 	return oldPriv, nil
+}
+
+// finishRetire completes a rotation that was killed after it moved the
+// private key aside: no recording.key, but the old public key is still
+// recording.pub (or already moved too). Without this, running the rotation
+// again would fail for want of a key to rotate, and plain keygen would fail
+// on the leftover public key.
+func finishRetire(privPath, pubPath string) (string, error) {
+	dir := filepath.Dir(privPath)
+	pub, err := vault.ReadPublicKeyFile(pubPath)
+	if err == nil {
+		_, hex, _ := strings.Cut(pub.KeyID(), ":")
+		oldPriv, oldPub := filepath.Join(dir, "recording-"+hex+".key"), filepath.Join(dir, "recording-"+hex+".pub")
+		if _, serr := os.Stat(oldPriv); serr == nil {
+			if _, serr := os.Stat(oldPub); serr == nil {
+				// Both copies exist: the public one is a duplicate.
+				if err := os.Remove(pubPath); err != nil {
+					return "", fmt.Errorf("remove the duplicate %s: %w", pubPath, err)
+				}
+				return oldPriv, nil
+			}
+			if err := os.Rename(pubPath, oldPub); err != nil {
+				return "", fmt.Errorf("keep the old public key: %w", err)
+			}
+			return oldPriv, nil
+		}
+		return "", fmt.Errorf("no recording key to rotate: %s has no private key beside it", pubPath)
+	}
+	// Both files are gone: an earlier rotation moved them aside and was
+	// killed before the new pair was written. Keep going if one was kept.
+	if kept, _ := filepath.Glob(filepath.Join(dir, "recording-*.key")); len(kept) > 0 && errors.Is(err, os.ErrNotExist) {
+		return kept[0], nil
+	}
+	return "", fmt.Errorf("no recording key to rotate: %w", err)
 }

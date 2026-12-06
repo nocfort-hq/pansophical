@@ -230,7 +230,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// away mid-response; record the exchange anyway, then let it unwind.
 	defer func() {
 		p := recover()
-		if p == http.ErrAbortHandler && st.err == nil { //nolint:errorlint // sentinel compared as the stdlib does
+		// The same panic also means the provider cut the stream off: then the
+		// capture holds the read error, finish records that, and blaming the
+		// agent would be wrong.
+		if p == http.ErrAbortHandler && st.err == nil && (st.resp == nil || st.resp.readErr() == nil) { //nolint:errorlint // sentinel compared as the stdlib does
 			st.err = errors.New("client went away during the response")
 		}
 		h.finish(st, reqCap, rw)

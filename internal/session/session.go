@@ -300,6 +300,15 @@ func (s *Session) needsPart() bool {
 // rotateIfDue starts a new part when one is due or needed. If that fails,
 // the chain state is kept and the next call tries again.
 func (s *Session) rotateIfDue() error {
+	if s.opts.RotateEvery > 0 {
+		// A clock that went back (an error corrected after it ran years
+		// ahead) would otherwise hold rotation off until it passed the old
+		// time again: count from the corrected time. With time.Now the
+		// monotonic reading already prevents this; a clock without one does not.
+		if now := s.opts.Clock(); now.Before(s.partStart) {
+			s.partStart = now
+		}
+	}
 	due := s.needsPart() ||
 		(s.opts.RotateBytes > 0 && s.size >= s.opts.RotateBytes) ||
 		(s.opts.RotateEvery > 0 && s.opts.Clock().Sub(s.partStart) >= s.opts.RotateEvery)

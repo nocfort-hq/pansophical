@@ -179,15 +179,26 @@ func (r *Recording) appendSeal(state adr.ChainState, res SealResult, opts SealOp
 		return "", fmt.Errorf("seal: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// The part is written under a temporary name and renamed into place once
+	// it is complete and on disk. A sealer killed half way (an out-of-memory
+	// kill, a power cut) then leaves no part at all, never half of one: a
+	// part cut off in its header or first records would show as damage in
+	// every later verify, and sealing again would not repair it (decision
+	// note 0018). The caller holds the session lock, so a leftover temporary
+	// file is a dead sealer's and is replaced.
+	tmp := name + ".sealing"
+	if err := root.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("seal: remove the leftover %s: %w", tmp, err)
+	}
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return "", fmt.Errorf("seal: create %s: %w", name, err)
+		return "", fmt.Errorf("seal: create %s: %w", tmp, err)
 	}
 	var out io.Writer = f
 	if r.sk != nil {
 		pw, err := vault.NewPartWriter(f, r.sk, name)
 		if err != nil {
-			return "", errors.Join(fmt.Errorf("seal: %w", err), f.Close(), root.Remove(name))
+			return "", errors.Join(fmt.Errorf("seal: %w", err), f.Close(), root.Remove(tmp))
 		}
 		out = pw
 	}
@@ -214,9 +225,12 @@ func (r *Recording) appendSeal(state adr.ChainState, res SealResult, opts SealOp
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
-		// A part without a closing record is harmless: the next attempt
-		// continues from its last complete record.
-		return "", fmt.Errorf("seal: write %s: %w", name, err)
+		// Nothing was moved into place: the next attempt starts again from
+		// the last complete record.
+		return "", errors.Join(fmt.Errorf("seal: write %s: %w", name, err), root.Remove(tmp))
+	}
+	if err := root.Rename(tmp, name); err != nil {
+		return "", errors.Join(fmt.Errorf("seal: move %s into place: %w", name, err), root.Remove(tmp))
 	}
 	return name, nil
 }
