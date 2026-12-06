@@ -2,15 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 """Conformance fixture for OpenTelemetry intake, on the official OpenTelemetry SDK.
 
-Sends one agent span with a GenAI chat span and two execute_tool spans under it,
-over OTLP/HTTP to whatever OTEL_EXPORTER_OTLP_ENDPOINT says (pansophical record
-sets it). The span list it sent goes to $CONFORMANCE_TOOL_LOG as the answer key.
+Sends one agent span with a GenAI chat span and two execute_tool spans under it
+to whatever OTEL_EXPORTER_OTLP_ENDPOINT says (pansophical record sets it), over
+OTLP/HTTP (protobuf) by default or over OTLP/gRPC with the argument "grpc". The
+span list it sent goes to $CONFORMANCE_TOOL_LOG as the answer key.
 """
 import json
 import os
+import sys
 
 from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+if len(sys.argv) > 1 and sys.argv[1] == "grpc":
+    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+else:
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor

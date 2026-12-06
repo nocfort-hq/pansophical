@@ -32,7 +32,7 @@ When the same model call is seen by both the proxy and a trace, the two are link
 - **Your data stays with you.** No telemetry, no update check, no account, no NOCFort server. API keys pass through to the provider and are never written to disk.
 - **Records anyone can check.** Every record is signed twice (Ed25519 and the post-quantum ML-DSA-87) and chained to the one before, so an edited, removed, added or reordered record is caught by `pansophical verify` or the standalone `nocfort-adr verify`.
 - **Encrypted by default.** Recordings are encrypted on disk with a post-quantum key (ML-KEM-1024 + P-384).
-- **Open source for good.** Apache-2.0, fully usable on its own, never capped or time-limited.
+- **Open source for good.** Apache-2.0, fully usable on its own, never capped or time-limited. [What stays free](what-stays-free.md) lists the promises; [Pansophical and tracing tools](tracing-tools.md) says how it differs from Phoenix, Langfuse and similar tools.
 
 ## Words used in these docs
 
