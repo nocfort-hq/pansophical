@@ -73,17 +73,20 @@ jobs:
           open(sys.argv[1], "w").write('{"model":"m","messages":[{"role":"user","content":"' + "a" * (4 * 1024 * 1024) + '"}]}')
           PY
           run_proxy pans --memory=96m --memory-swap=96m
+          loops=()
           for _ in $(seq 1 24); do
             ( while [ "$(docker inspect -f '{{.State.Running}}' pans)" = true ]; do
                 curl -s -o /dev/null -m 20 --data-binary "@${RUNNER_TEMP}/big.json" -H 'Content-Type: application/json' \
                   http://127.0.0.1:18080/chat/completions || true
               done ) &
+            loops+=("$!")
           done
           for _ in $(seq 1 120); do
             [ "$(docker inspect -f '{{.State.Running}}' pans)" = true ] || break
             sleep 1
           done
-          wait || true
+          # Wait for the clients only; the scripted server runs until the job ends.
+          wait "${loops[@]}" || true
           oom="$(docker inspect -f '{{.State.OOMKilled}}' pans)"
           code="$(docker inspect -f '{{.State.ExitCode}}' pans)"
           echo "OOMKilled=$oom exit=$code"

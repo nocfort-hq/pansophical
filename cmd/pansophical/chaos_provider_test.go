@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -167,7 +168,14 @@ func TestProviderFaults(t *testing.T) {
 				if (via.err == nil) != (direct.err == nil) {
 					t.Errorf("read error via proxy = %v, direct = %v", via.err, direct.err)
 				}
-				if !bytes.Equal(via.body, direct.body) {
+				// A TCP reset makes Windows drop bytes the receiver has not
+				// read yet, so after a reset what arrives is a prefix of
+				// what was sent, and how long a prefix depends on timing.
+				// Elsewhere the bytes match exactly.
+				switch {
+				case bytes.Equal(via.body, direct.body):
+				case runtime.GOOS == "windows" && direct.err != nil && bytes.HasPrefix(direct.body, via.body):
+				default:
 					t.Errorf("bytes via proxy = %q, direct = %q", via.body, direct.body)
 				}
 			}
