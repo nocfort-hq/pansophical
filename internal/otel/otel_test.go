@@ -437,3 +437,46 @@ func BenchmarkMap10k(b *testing.B) {
 		Map(&Batch{Request: td})
 	}
 }
+
+// TestTokenDetailsAndConventions covers decision note 0020: cached, cache-write
+// and reasoning tokens are recorded as their own fields, a span with no usage
+// has no token fields, the schema URL is kept, and unknown gen_ai.* attributes
+// are reported for doctor.
+func TestTokenDetailsAndConventions(t *testing.T) {
+	const schema = "https://opentelemetry.io/schemas/1.37.0"
+	td := traces(
+		span("chat gpt", str("gen_ai.operation.name", "chat"), str("gen_ai.request.model", "gpt-x"),
+			num("gen_ai.usage.input_tokens", 2006), num("gen_ai.usage.output_tokens", 300),
+			num("gen_ai.usage.cache_read.input_tokens", 1920), num("gen_ai.usage.cache_creation.input_tokens", 64),
+			num("gen_ai.usage.reasoning.output_tokens", 192),
+			str("gen_ai.future.thing", "x"), str("gen_ai.prompt.0.role", "user")),
+		span("chat bare", str("gen_ai.operation.name", "chat"), str("gen_ai.request.model", "gpt-y")),
+	)
+	td.ResourceSpans[0].ScopeSpans[0].SchemaUrl = schema
+	b := &Batch{Request: td, Spans: 2}
+	recs, _ := Map(b)
+	if len(recs) != 2 {
+		t.Fatalf("records = %d", len(recs))
+	}
+	full, bare := recs[0].Body, recs[1].Body
+	for k, want := range map[string]int64{"input_tokens": 2006, "output_tokens": 300, "cached_input_tokens": 1920, "cache_write_tokens": 64, "reasoning_tokens": 192} {
+		if full[k] != want {
+			t.Errorf("%s = %v, want %d", k, full[k], want)
+		}
+	}
+	for _, k := range []string{"input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens", "reasoning_tokens"} {
+		if _, ok := bare[k]; ok {
+			t.Errorf("a span without usage has %q = %v", k, bare[k])
+		}
+	}
+	if full["schema_url"] != schema || bare["schema_url"] != schema {
+		t.Errorf("schema_url = %v, %v", full["schema_url"], bare["schema_url"])
+	}
+	c := ReadConventions(b)
+	if len(c.SchemaURLs) != 1 || c.SchemaURLs[0] != schema {
+		t.Errorf("schema URLs = %v", c.SchemaURLs)
+	}
+	if len(c.UnknownGenAI) != 1 || c.UnknownGenAI[0] != "gen_ai.future.thing" {
+		t.Errorf("unknown gen_ai attributes = %v, want only gen_ai.future.thing", c.UnknownGenAI)
+	}
+}

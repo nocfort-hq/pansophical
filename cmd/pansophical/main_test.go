@@ -47,7 +47,7 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeAgent())
 	case "bench":
 		os.Exit(benchAgent())
-	case "doctor-base", "doctor-around", "doctor-mixed", "doctor-spans", "doctor-nothing":
+	case "doctor-base", "doctor-around", "doctor-mixed", "doctor-spans", "doctor-newspans", "doctor-nothing":
 		os.Exit(doctorAgent(os.Getenv("PANSOPHICAL_TEST_AGENT")))
 	}
 	if os.Getenv("PANSOPHICAL_TEST_QUIET_CHILD") == "1" {

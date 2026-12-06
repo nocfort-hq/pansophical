@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A model reply with no token usage was recorded as `-1` tokens, and the report showed "-1 in / -1 out" and subtracted it from the model's totals. The record now leaves the field out and the report says "not reported" (decision note 0020). Recordings made before this change show the same words; their `-1` is read as not reported.
 - A sealing run killed half way no longer leaves a half-written part that `verify` reports as damage and that sealing again could not repair. The sealer now writes its part under a temporary name and moves it into place when complete (decision note 0018).
 - Recording keys are written whole or not at all (temporary file, then move), a rotation killed half way can be run again to finish instead of failing on the leftovers, and a recording key missing its public copy gets it back on the next start.
 - When a provider cut a stream off, the recording said "client went away during the response". It now records the provider's read error.
@@ -15,6 +16,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Cached input, cache-write and reasoning tokens are recorded as fields of their own (`cached_input_tokens`, `cache_write_tokens`, `reasoning_tokens`) for OpenAI chat and responses, Anthropic and OpenTelemetry spans, and shown in the report as separate columns. They are never added to the input and output counts, because providers disagree on whether those include them. The report says tokens are as the provider reported them.
+- OpenTelemetry spans now record the schema URL they name, and `pansophical doctor` prints it and lists any `gen_ai.*` attribute it does not know.
 - Security self-review against OWASP ASVS level 2 (decision note 0019), with tests for hostile request paths and hostile recordings, and an `OSV-Scanner` and `Semgrep` workflow (`security.yml`) that runs on pull requests, on main and weekly.
 - Conformance suite (decision note 0014): fixture agents on the official OpenAI (Python and Node), Anthropic, MCP, OpenTelemetry and LangChain4j SDKs run under `pansophical record` against a scripted model, and each recording is compared with the tool log the fixture wrote itself: calls, arguments, order, results, model calls (retries included), MCP messages and OpenTelemetry spans, and `verify`. A `conformance` CI job runs it on Linux, macOS and Windows.
 

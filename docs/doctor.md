@@ -89,4 +89,6 @@ What to change
 To go back at any time, start the app without `pansophical record --` (or point the setting you changed back at the provider).
 ```
 
+If the app sends OpenTelemetry spans, doctor also prints the semantic-conventions version they name (the schema URL) and a **Notes** line listing any `gen_ai.*` attribute this Pansophical does not know. That happens when the app's instrumentation follows newer conventions than this Pansophical. Nothing is lost: the attribute is still kept in the span's attribute summary, but fields Pansophical fills from known names (model, tokens, tool name) may be missing for it. The note never changes the verdict.
+
 **Rollback:** doctor changes nothing in your app or on disk; stop using it.

@@ -32,8 +32,10 @@ type anthropicBlock struct {
 }
 
 type anthropicUsage struct {
-	InputTokens  *int64 `json:"input_tokens"`
-	OutputTokens *int64 `json:"output_tokens"`
+	InputTokens              *int64 `json:"input_tokens"`
+	OutputTokens             *int64 `json:"output_tokens"`
+	CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens"`
 }
 
 type anthropicMessage struct {
@@ -52,6 +54,12 @@ func (u *anthropicUsage) apply(c *Call) {
 	}
 	if u.OutputTokens != nil {
 		c.OutputTokens = *u.OutputTokens
+	}
+	if u.CacheReadInputTokens != nil {
+		c.CachedInputTokens = *u.CacheReadInputTokens
+	}
+	if u.CacheCreationInputTokens != nil {
+		c.CacheWriteTokens = *u.CacheCreationInputTokens
 	}
 }
 
