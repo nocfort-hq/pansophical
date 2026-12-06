@@ -33,6 +33,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The soak and load tests now count open files on macOS too (through `lsof`); before, that check read zero there and could not catch a file leak in the 24-hour soak on a Mac.
+
 - `pansophical doctor` now tells Azure OpenAI users how to record it (point `azure_endpoint` at the proxy) instead of saying the proxy cannot. The conformance suite showed the proxy handles Azure's paths, `api-version` query and `api-key` header unchanged. Bedrock, Vertex AI and Gemini remain unsupported.
 - Docs: `--redact` is described as all or nothing, with its limits.
 - Reports and the recordings index use the new NOCFort shield mark and brand colours (indigo and gold), with a light and a dark version of the mark.
