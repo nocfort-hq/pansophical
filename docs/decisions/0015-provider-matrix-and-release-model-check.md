@@ -1,6 +1,6 @@
 # 0015. Provider and SDK matrix, release model check, and what we publish as supported
 
-Status: Accepted
+Status: Accepted; LiteLLM's place in the pull request job superseded by [0016](0016-litellm-in-the-pull-request-job.md)
 Date: 2026-12-06
 
 ## Context

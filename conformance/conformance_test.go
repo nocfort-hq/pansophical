@@ -79,7 +79,8 @@ func need(t *testing.T, ok bool, why string) {
 }
 
 // needExtra is need for the heavier optional stacks (LiteLLM). It skips unless
-// CONFORMANCE_REQUIRE_EXTRAS=1, which the weekly matrix and the release check set.
+// CONFORMANCE_REQUIRE_EXTRAS=1, which the pull request job, the weekly matrix and
+// the release check set (decision note 0016).
 func needExtra(t *testing.T, ok bool, why string) {
 	t.Helper()
 	if ok {
@@ -428,7 +429,7 @@ func TestSDKFixtures(t *testing.T) {
 		// The Azure OpenAI client ignores OPENAI_BASE_URL; the fixture points it at the proxy by hand.
 		{"azure-chat", []string{"openai"}},
 		{"azure-chat-stream", []string{"openai"}},
-		// LiteLLM as the client library (its api_base setting), in the weekly matrix and release check.
+		// LiteLLM as the client library (its api_base setting), on every pull request (note 0016).
 		{"litellm", []string{"litellm"}},
 		{"litellm-stream", []string{"litellm"}},
 	} {

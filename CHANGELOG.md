@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Conformance suite: Azure OpenAI clients (Python and Node) and LiteLLM are now covered; every run also checks that the API key reached the provider and was never written to the recording. A weekly `Conformance matrix` job runs the suite against the previous major and the newest release of each SDK (decision note 0015).
 - `docs/compatibility.md`: a "Supported and tested" table.
+- The `conformance` CI job now installs LiteLLM and requires its tests on every pull request, on Linux, macOS and Windows, instead of only in the weekly matrix (decision note 0016).
 
 ### Changed
 
