@@ -1,0 +1,95 @@
+name: Soak
+
+# Decision note 0017: load and endurance checks that are too long for a pull
+# request. Every Saturday: 50 sessions at once, a 1 GiB session, a 5-hour soak
+# and a 2-hour stream. Each ends with the same question as the conformance
+# suite: does the recording hold exactly what happened? The 24-hour soak runs
+# on the maintainer's Mac before each release (scripts/soak.sh).
+on:
+  schedule:
+    - cron: "41 3 * * 6"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: soak
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: 50 sessions at once, and a 1 GiB session
+        env:
+          PANSOPHICAL_LOAD_SESSIONS: "50"
+          PANSOPHICAL_LOAD_TURNS: "200"
+          PANSOPHICAL_LOAD_BYTES: "1073741824"
+          PANSOPHICAL_LOAD_OUT: ${{ runner.temp }}/load-out
+        run: go test -count=1 -timeout 50m -run '^(TestLoad|TestBigSession)$' -v ./conformance/load/
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load
+          path: ${{ runner.temp }}/load-out
+          retention-days: 30
+          if-no-files-found: ignore
+
+  soak-5h:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # GitHub stops a job at 6 hours; the run itself is 5.
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Soak for 5 hours
+        env:
+          PANSOPHICAL_SOAK: 5h
+          PANSOPHICAL_SOAK_RATE: "2"
+          PANSOPHICAL_LOAD_OUT: ${{ runner.temp }}/soak-out
+        run: go test -count=1 -timeout 5h30m -run '^TestSoak$' -v ./conformance/load/
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "${RUNNER_TEMP}/soak-out/summary.txt" ]; then cat "${RUNNER_TEMP}/soak-out/summary.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soak-5h
+          path: |
+            ${{ runner.temp }}/soak-out/soak.csv
+            ${{ runner.temp }}/soak-out/summary.txt
+          retention-days: 30
+          if-no-files-found: ignore
+
+  long-stream-2h:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: A 2-hour stream arrives byte for byte
+        env:
+          PANSOPHICAL_LONG_STREAM: 2h
+        run: go test -count=1 -timeout 135m -run '^TestLongStream$' -v ./cmd/pansophical

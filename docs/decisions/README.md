@@ -22,6 +22,7 @@ These are called decision notes, not ADRs, because in this project "ADR" means t
 | [0014](0014-conformance-suite.md) | Conformance suite: fixture agents on the official SDKs, checked against their own tool logs on three operating systems | Accepted |
 | [0015](0015-provider-matrix-and-release-model-check.md) | Provider and SDK matrix, Azure OpenAI and LiteLLM, the weekly job, the release model check and the "Supported and tested" table | Accepted; LiteLLM placement superseded by 0016 |
 | [0016](0016-litellm-in-the-pull-request-job.md) | LiteLLM in the pull request job | Accepted |
+| [0017](0017-load-soak-and-platform-runs.md) | Load, soak and platform runs: what is measured, where each runs, and what a dropped copy means | Accepted |
 
 ## Template
 

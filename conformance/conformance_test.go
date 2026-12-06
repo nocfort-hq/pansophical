@@ -429,7 +429,7 @@ func TestSDKFixtures(t *testing.T) {
 		// The Azure OpenAI client ignores OPENAI_BASE_URL; the fixture points it at the proxy by hand.
 		{"azure-chat", []string{"openai"}},
 		{"azure-chat-stream", []string{"openai"}},
-		// LiteLLM as the client library (its api_base setting), on every pull request (note 0016).
+		// LiteLLM as the client library (its api_base setting), on every pull request on Linux (note 0016).
 		{"litellm", []string{"litellm"}},
 		{"litellm-stream", []string{"litellm"}},
 	} {

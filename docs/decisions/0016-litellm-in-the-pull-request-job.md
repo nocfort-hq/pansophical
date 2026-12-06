@@ -13,7 +13,7 @@ Non-goals: newest-release LiteLLM on pull requests (the weekly matrix keeps that
 
 ## Decision
 
-The `conformance` job in `ci.yml` installs `requirements-extra.txt` (LiteLLM, pinned) next to `requirements.txt` and sets `CONFORMANCE_REQUIRE_EXTRAS=1`, on Linux, macOS and Windows. The `litellm` and `litellm-stream` tests then fail instead of skipping if LiteLLM is missing. `requirements-extra.txt` stays a separate file so contributors can skip it locally; without `CONFORMANCE_REQUIRE_EXTRAS` the tests still skip. Nothing changes in the product.
+The `conformance` job in `ci.yml` installs `requirements-extra.txt` (LiteLLM, pinned) next to `requirements.txt` and sets `CONFORMANCE_REQUIRE_EXTRAS=1`, on Linux only. The `litellm` and `litellm-stream` tests then fail instead of skipping if LiteLLM is missing. `requirements-extra.txt` stays a separate file so contributors can skip it locally; without `CONFORMANCE_REQUIRE_EXTRAS` the tests still skip. Nothing changes in the product.
 
 ## Data, threat model and failure modes
 
@@ -23,15 +23,15 @@ The `conformance` job in `ci.yml` installs `requirements-extra.txt` (LiteLLM, pi
 
 ## Consequences
 
-- LiteLLM breakage is caught before merge, on all three operating systems.
+- LiteLLM breakage is caught before merge, on Linux. LiteLLM is a Python library that makes its own HTTP calls the same way on every system, and the rest of the suite already covers the per-system parts of recording on macOS and Windows.
 - Cost: measured locally (macOS, 6 Dec) the whole suite with LiteLLM took 31 s, the two LiteLLM tests about 9 s; install time is added on top and is not yet timed in CI.
 
 ## Alternatives considered
 
 - Keep 0015's weekly-only placement: rejected by the maintainer (gap of up to a week).
 - Run LiteLLM in a separate, non-required pull request job: rejected; a check nobody must pass is easy to ignore.
-- Linux only: rejected; the rest of the conformance suite runs on three operating systems and LiteLLM's HTTP client differs per platform.
+- All three operating systems: not now. The maintainer approved Linux only (6 Dec), to keep macOS and Windows runs light and avoid an install problem on those systems failing an unrelated pull request. Widen it once the Linux install time is known from CI.
 
 ## Test plan
 
-`CONFORMANCE_PYTHON=... CONFORMANCE_REQUIRE=1 CONFORMANCE_REQUIRE_EXTRAS=1 go test ./conformance/` passes locally with `litellm` and `litellm-stream` run, not skipped. In CI the job's log shows both as PASS on each OS. Rollback: remove the extra install and the variable from `ci.yml`.
+`CONFORMANCE_PYTHON=... CONFORMANCE_REQUIRE=1 CONFORMANCE_REQUIRE_EXTRAS=1 go test ./conformance/` passes locally with `litellm` and `litellm-stream` run, not skipped. In CI the Linux job's log shows both as PASS; macOS and Windows show them as skipped. Rollback: remove the extra install and the variable from `ci.yml`.
