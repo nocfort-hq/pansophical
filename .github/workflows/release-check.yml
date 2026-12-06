@@ -85,7 +85,12 @@ jobs:
           docker logs pans
           keys="$rec/home/keys"
           pansophical=dist/pansophical_linux_amd64_v1/pansophical
-          name="$(ls "$rec" | grep -E '^[0-9]{8}-' | head -1)"
+          name=""
+          for d in "$rec"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-*; do
+            name="$(basename "$d")"
+            break
+          done
+          test -n "$name"
           "$pansophical" verify --out "$rec" --key "$keys/default.pub" --decrypt-key "$keys/recording.key" "$name"
           "$pansophical" decrypt --out "$rec" --decrypt-key "$keys/recording.key" --to "${RUNNER_TEMP}/container-plain" "$name"
           calls="$(cat "${RUNNER_TEMP}"/container-plain/part-*.jsonl | python3 -c 'import json,sys; print(sum(1 for l in sys.stdin if json.loads(l).get("type")=="pansophical.model_call"))')"
