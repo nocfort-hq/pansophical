@@ -1,0 +1,67 @@
+# Copyright 2026 The Pansophical Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Open-source scanners that complement govulncheck, gosec (in golangci-lint),
+# CodeQL and OpenSSF Scorecard (decision note 0019): OSV-Scanner checks every
+# dependency file in the repository, including the Python and Java conformance
+# fixtures that govulncheck cannot see, and Semgrep (community rules) checks
+# the Go code, the workflows and the Dockerfile. Also run weekly, because new
+# advisories appear without any change here.
+name: Security scans
+
+on:
+  pull_request:
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "Dockerfile"
+      - "conformance/fixtures/**"
+      - ".github/workflows/**"
+      - ".semgrepignore"
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  osv-scanner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Fails on any known vulnerability in any dependency file.
+      - run: go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1 scan source --recursive .
+
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pip install --quiet semgrep==1.188.0
+      # --error fails the job on any finding. Tests and fixtures are skipped
+      # (they run hostile input on purpose); a finding in real code is either
+      # fixed or marked with a `nosemgrep` comment that says why.
+      - run: >-
+          semgrep scan --error --metrics=off
+          --config p/golang --config p/github-actions --config p/dockerfile
+          --exclude '*_test.go' --exclude 'conformance/fixtures' --exclude testdata
+          .
