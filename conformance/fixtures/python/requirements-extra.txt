@@ -2,3 +2,6 @@
 # (decision note 0016). Kept apart from requirements.txt so a contributor can skip them locally.
 # Pinned for the same reason as requirements.txt.
 litellm==1.112.2
+# Indirect packages with published advisories, pinned to fixed versions (note 0019).
+httpx2==2.18.0
+httpcore2==2.18.0

@@ -187,6 +187,13 @@ func (h *Handler) reverseProxy(r Route) *httputil.ReverseProxy {
 // ServeHTTP strips the secret and route prefix, forwards the request and,
 // once the response has been sent, passes the exchange to the sink.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Dot segments would let a request climb out of the upstream's path
+	// prefix once the upstream tidies the path (decision note 0019). No
+	// model or MCP endpoint needs them, so the call is refused, not tidied.
+	if hasDotSegment(r.URL.Path) {
+		http.Error(w, "Pansophical does not forward paths with . or .. segments", http.StatusBadRequest)
+		return
+	}
 	rp, provider, upstream, rest, ok := h.match(r.URL)
 	if !ok {
 		http.NotFound(w, r)
@@ -265,6 +272,17 @@ func (h *Handler) finish(st *state, reqCap *capture, rw *watchWriter) {
 		}
 	}
 	h.opts.Sink(ex)
+}
+
+// hasDotSegment reports whether a decoded URL path has a "." or ".."
+// segment, however it was written ("%2e%2e", "..%2f" and so on).
+func hasDotSegment(p string) bool {
+	for seg := range strings.SplitSeq(p, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // match picks the reverse proxy for u and returns the upstream path.

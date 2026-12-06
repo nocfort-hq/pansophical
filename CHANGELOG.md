@@ -11,9 +11,11 @@ All notable changes to this project are documented here. The format follows [Kee
 - When a provider cut a stream off, the recording said "client went away during the response". It now records the provider's read error.
 - Time-based rotation after a clock that ran years ahead was corrected: it now counts from the corrected time instead of waiting for the clock to reach the old time again.
 - `pansophical mcp --http URL` sent requests to `URL` plus a trailing slash (`/mcp` became `/mcp/`). Servers that serve `/mcp` only, such as the official MCP Python SDK's, answered with a redirect to their own address, which took the client around the recorder. The proxy now sends the upstream's URL as written when the client uses the proxy's own URL as the endpoint. Found by the conformance suite (decision note 0014).
+- The proxy now answers 400 to a request path with a `.` or `..` segment (also written `%2e%2e`). It used to pass such paths on, so an upstream that tidies paths could serve a path outside the one you configured, such as `/v1/../admin` (decision note 0019).
 
 ### Added
 
+- Security self-review against OWASP ASVS level 2 (decision note 0019), with tests for hostile request paths and hostile recordings, and an `OSV-Scanner` and `Semgrep` workflow (`security.yml`) that runs on pull requests, on main and weekly.
 - Conformance suite (decision note 0014): fixture agents on the official OpenAI (Python and Node), Anthropic, MCP, OpenTelemetry and LangChain4j SDKs run under `pansophical record` against a scripted model, and each recording is compared with the tool log the fixture wrote itself: calls, arguments, order, results, model calls (retries included), MCP messages and OpenTelemetry spans, and `verify`. A `conformance` CI job runs it on Linux, macOS and Windows.
 
 - Conformance suite: Azure OpenAI clients (Python and Node) and LiteLLM are now covered; every run also checks that the API key reached the provider and was never written to the recording. A weekly `Conformance matrix` job runs the suite against the previous major and the newest release of each SDK (decision note 0015).
