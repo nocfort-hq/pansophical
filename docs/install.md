@@ -67,7 +67,7 @@ sha256sum --ignore-missing -c checksums.txt
 
 # 2. The checksum file was signed by the release workflow for this tag
 cosign verify-blob \
-  --certificate checksums.txt.pem --signature checksums.txt.sig \
+  --bundle checksums.txt.sigstore.json \
   --certificate-identity "https://github.com/nocfort-hq/pansophical/.github/workflows/release.yml@refs/tags/v0.1.0" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
