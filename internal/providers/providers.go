@@ -29,16 +29,23 @@ const (
 
 // Call is what could be read from one exchange.
 type Call struct {
-	API          string
-	Model        string
-	Stream       bool
-	InputTokens  int64 // -1 when not reported
-	OutputTokens int64 // -1 when not reported
-	Tools        []string
-	FinishReason string
-	ToolCalls    []ToolCall
-	ToolResults  []ToolResult
-	Identity     []Reported // identities the app sent in the body, in priority order
+	API    string
+	Model  string
+	Stream bool
+	// Token counts exactly as the provider reported them, or -1 when the
+	// reply did not carry them (never 0 and never an estimate; decision note
+	// 0020). The providers disagree on whether the input count includes the
+	// cached part, so the fields are kept apart and never added together.
+	InputTokens       int64
+	OutputTokens      int64
+	CachedInputTokens int64 // input read from the provider's cache
+	CacheWriteTokens  int64 // input written to the provider's cache (Anthropic)
+	ReasoningTokens   int64 // output spent on reasoning (OpenAI)
+	Tools             []string
+	FinishReason      string
+	ToolCalls         []ToolCall
+	ToolResults       []ToolResult
+	Identity          []Reported // identities the app sent in the body, in priority order
 }
 
 // ToolCall is a tool the model asked the agent to run.
@@ -61,7 +68,7 @@ type ToolResult struct {
 func Parse(provider, path string, req, resp []byte) Call {
 	p, _, _ := strings.Cut(path, "?")
 	p = strings.TrimRight(p, "/")
-	c := Call{API: APIUnknown, InputTokens: -1, OutputTokens: -1}
+	c := Call{API: APIUnknown, InputTokens: -1, OutputTokens: -1, CachedInputTokens: -1, CacheWriteTokens: -1, ReasoningTokens: -1}
 	switch {
 	case provider == "openai" && strings.HasSuffix(p, "/chat/completions"):
 		c.API = APIOpenAIChat
