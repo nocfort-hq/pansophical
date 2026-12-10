@@ -12,7 +12,7 @@ pansophical report --open --to run.html 20261204-101500-1a2b3c4d
 
 - **Verify result at the top:** intact or not, sealed or not, gaps, who signed it.
 - **Run header:** command, start and end, duration, exit code.
-- **Models and tokens:** each model used, calls, input and output tokens, errors.
+- **Models and tokens:** each model used, calls, input and output tokens, errors. Tokens are as the provider reported them: a reply with no usage shows "not reported", never 0 and never an estimate, and a model where only some replies reported says "N of M calls". Cached input, cache-write and reasoning tokens get columns of their own when a provider sends them, and are never added to the input and output counts.
 - **Tools:** each tool asked for, how often, and its results.
 - **MCP servers:** each server with its tools and description fingerprints, flagging any that changed.
 - **Timeline:** every call in order. Each tool request links to its result and to the model call that came next.

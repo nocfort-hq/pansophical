@@ -38,12 +38,12 @@ type typeSpec struct {
 	hashes []string
 }
 
-var spanCommon = []string{"source", "reported", "span_name", "span_kind", "status", "start", "duration_ms", "service_name", "scope", "error"}
+var spanCommon = []string{"source", "reported", "span_name", "span_kind", "status", "start", "duration_ms", "service_name", "scope", "schema_url", "error"}
 
 var specs = map[string]typeSpec{
 	"pansophical.model_call": {kind: kindModel, label: "Model call", source: srcProxy, keep: []string{
 		"provider", "api", "model", "stream", "method", "path", "upstream", "status", "latency_ms", "first_byte_ms",
-		"input_tokens", "output_tokens", "tools", "tool_calls", "finish_reason", "request_truncated", "response_truncated", "traceparent"}},
+		"input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens", "reasoning_tokens", "tools", "tool_calls", "finish_reason", "request_truncated", "response_truncated", "traceparent"}},
 	"pansophical.tool_requested": {kind: kindTool, label: "Tool requested", source: srcProxy, keep: []string{"tool_call_id", "tool_name", "model_call_id"}},
 	"pansophical.tool_result":    {kind: kindTool, label: "Tool result", source: srcProxy, keep: []string{"tool_call_id", "tool_name", "content_hash", "size", "model_call_id"}, hashes: []string{"content_hash"}},
 	"pansophical.mcp_initialize": {kind: kindMCP, label: "MCP initialize", source: srcMCP, keep: []string{
@@ -54,7 +54,7 @@ var specs = map[string]typeSpec{
 		"method", "direction", "id", "outcome", "latency_ms", "error_code", "tool_name", "is_error", "result_hash", "result_size"}, hashes: []string{"result_hash"}},
 	"pansophical.mcp_request":      {kind: kindMCP, label: "MCP request", source: srcMCP, keep: []string{"method", "direction", "id", "outcome", "latency_ms", "error_code"}},
 	"pansophical.mcp_notification": {kind: kindMCP, label: "MCP notification", source: srcMCP, keep: []string{"method", "direction", "truncated"}},
-	"pansophical.span_model_call":  {kind: kindSpan, label: "Model call (trace)", source: srcTrace, keep: append([]string{"provider", "operation", "request_model", "response_model", "input_tokens", "output_tokens", "finish_reasons", "response_id"}, spanCommon...)},
+	"pansophical.span_model_call":  {kind: kindSpan, label: "Model call (trace)", source: srcTrace, keep: append([]string{"provider", "operation", "request_model", "response_model", "input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens", "reasoning_tokens", "finish_reasons", "response_id"}, spanCommon...)},
 	"pansophical.span_tool_call":   {kind: kindSpan, label: "Tool call (trace)", source: srcTrace, keep: append([]string{"tool_name", "tool_call_id", "tool_type"}, spanCommon...)},
 	"pansophical.span_agent":       {kind: kindSpan, label: "Agent step (trace)", source: srcTrace, keep: append([]string{"agent_name", "agent_id", "operation"}, spanCommon...)},
 	"pansophical.span_retrieval":   {kind: kindSpan, label: "Retrieval (trace)", source: srcTrace, keep: append([]string{"data_source"}, spanCommon...)},

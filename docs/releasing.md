@@ -24,7 +24,7 @@ Releases are built only by `.github/workflows/release.yml`, from a `v*` tag, in 
    ```
 
 5. Approve the `release` environment when the workflow asks. It builds the binaries, checksums, signatures, SBOMs, provenance and the image, commits the new cask and manifest to the tap and the bucket, and leaves a **draft** release.
-6. Read the draft: six archives, `checksums.txt` with `.sig` and `.pem`, an SBOM per archive, `install.sh` and `install.ps1`. Check the signature as [Install](install.md#check-a-download-by-hand) says. Then publish it.
+6. Read the draft: six archives, `checksums.txt` with `checksums.txt.sigstore.json`, an SBOM per archive, `install.sh` and `install.ps1`. Check the signature as [Install](install.md#check-a-download-by-hand) says. Then publish it.
 7. Install it on a clean machine with the one-liner and with Homebrew, and run `pansophical init`.
 8. The website's Docs sync workflow rebuilds `nocfort.com/pansophical/docs/` from the new tag; run it by hand if it did not start.
 

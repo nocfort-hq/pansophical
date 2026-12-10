@@ -30,8 +30,14 @@ type openAIChatRequest struct {
 }
 
 type openAIUsage struct {
-	PromptTokens     *int64 `json:"prompt_tokens"`
-	CompletionTokens *int64 `json:"completion_tokens"`
+	PromptTokens        *int64 `json:"prompt_tokens"`
+	CompletionTokens    *int64 `json:"completion_tokens"`
+	PromptTokensDetails *struct {
+		CachedTokens *int64 `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CompletionTokensDetails *struct {
+		ReasoningTokens *int64 `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
 }
 
 type openAIToolCall struct {
@@ -71,6 +77,12 @@ func (u *openAIUsage) apply(c *Call) {
 	}
 	if u.CompletionTokens != nil {
 		c.OutputTokens = *u.CompletionTokens
+	}
+	if d := u.PromptTokensDetails; d != nil && d.CachedTokens != nil {
+		c.CachedInputTokens = *d.CachedTokens
+	}
+	if d := u.CompletionTokensDetails; d != nil && d.ReasoningTokens != nil {
+		c.ReasoningTokens = *d.ReasoningTokens
 	}
 }
 
@@ -194,8 +206,14 @@ type openAIResponse struct {
 		Reason string `json:"reason"`
 	} `json:"incomplete_details"`
 	Usage *struct {
-		InputTokens  *int64 `json:"input_tokens"`
-		OutputTokens *int64 `json:"output_tokens"`
+		InputTokens        *int64 `json:"input_tokens"`
+		OutputTokens       *int64 `json:"output_tokens"`
+		InputTokensDetails *struct {
+			CachedTokens *int64 `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
+		OutputTokensDetails *struct {
+			ReasoningTokens *int64 `json:"reasoning_tokens"`
+		} `json:"output_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -263,6 +281,12 @@ func applyOpenAIResponse(c *Call, r *openAIResponse) {
 		}
 		if r.Usage.OutputTokens != nil {
 			c.OutputTokens = *r.Usage.OutputTokens
+		}
+		if d := r.Usage.InputTokensDetails; d != nil && d.CachedTokens != nil {
+			c.CachedInputTokens = *d.CachedTokens
+		}
+		if d := r.Usage.OutputTokensDetails; d != nil && d.ReasoningTokens != nil {
+			c.ReasoningTokens = *d.ReasoningTokens
 		}
 	}
 	for _, it := range r.Output {

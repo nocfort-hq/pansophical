@@ -435,8 +435,11 @@ func (r *Recorder) handle(ex *proxy.Exchange) error {
 		Status:            int64(ex.Status),
 		LatencyMS:         ex.Duration.Milliseconds(),
 		FirstByteMS:       ex.FirstByte.Milliseconds(),
-		InputTokens:       call.InputTokens,
-		OutputTokens:      call.OutputTokens,
+		InputTokens:       tokenCount(call.InputTokens),
+		OutputTokens:      tokenCount(call.OutputTokens),
+		CachedInputTokens: tokenCount(call.CachedInputTokens),
+		CacheWriteTokens:  tokenCount(call.CacheWriteTokens),
+		ReasoningTokens:   tokenCount(call.ReasoningTokens),
 		Tools:             cleanAll(call.Tools),
 		FinishReason:      clean(call.FinishReason),
 		Error:             clean(ex.Err),
@@ -493,8 +496,11 @@ type modelCallBody struct {
 	Status            int64             `json:"status"`
 	LatencyMS         int64             `json:"latency_ms"`
 	FirstByteMS       int64             `json:"first_byte_ms"`
-	InputTokens       int64             `json:"input_tokens"`
-	OutputTokens      int64             `json:"output_tokens"`
+	InputTokens       *int64            `json:"input_tokens,omitzero"`
+	OutputTokens      *int64            `json:"output_tokens,omitzero"`
+	CachedInputTokens *int64            `json:"cached_input_tokens,omitzero"`
+	CacheWriteTokens  *int64            `json:"cache_write_tokens,omitzero"`
+	ReasoningTokens   *int64            `json:"reasoning_tokens,omitzero"`
 	Tools             []string          `json:"tools,omitzero"`
 	ToolCalls         []string          `json:"tool_calls,omitzero"`
 	FinishReason      string            `json:"finish_reason,omitzero"`
@@ -505,6 +511,16 @@ type modelCallBody struct {
 	ResponseHeaders   map[string]string `json:"response_headers,omitzero"`
 	Traceparent       string            `json:"traceparent,omitzero"`
 	ReportedIdentity  []reportedID      `json:"reported_identity,omitzero"`
+}
+
+// tokenCount turns a token count read from a reply into the recorded value:
+// nil (left out of the record) when the reply did not carry it. A count of
+// zero that the provider did send stays zero (decision note 0020).
+func tokenCount(n int64) *int64 {
+	if n < 0 {
+		return nil
+	}
+	return &n
 }
 
 type reportedID struct {

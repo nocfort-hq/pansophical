@@ -50,6 +50,13 @@ CI runs the same checks on Linux, macOS and Windows. All must pass before merge.
 - Tests are deterministic: fixed seeds, injected clocks, no sleeps, no live third-party calls in CI.
 - The conformance suite (`go test ./conformance/`, decision note 0014) runs fixture agents on the official SDKs under `pansophical record` and compares each recording with the tool log the fixture wrote. Without Python, Node or Java set up it skips; to run it fully: `python3 -m venv .venv && .venv/bin/pip install -r conformance/fixtures/python/requirements.txt`, `npm ci --ignore-scripts` in `conformance/fixtures/node`, then `CONFORMANCE_PYTHON=.venv/bin/python CONFORMANCE_REQUIRE=1 go test ./conformance/`. The pull request job on Linux also installs `requirements-extra.txt` (LiteLLM) and sets `CONFORMANCE_REQUIRE_EXTRAS=1`; do the same locally to run those tests (decision note 0016). A change to what is recorded should come with a fixture or an assertion there. The weekly `Conformance matrix` workflow (decision note 0015) runs the same suite on the previous major and the newest SDKs and the newest LiteLLM; you can run it from the Actions tab. Load and soak tests live in `conformance/load/` (decision note 0017): `go test ./conformance/load/` runs a short version (8 sessions); the weekly `Soak` workflow runs the big ones, and `scripts/soak.sh` runs the 24-hour soak. The chaos tests (`cmd/pansophical/chaos_*_test.go`, `internal/recorder/clock_test.go`, decision note 0018) run with the normal tests; the out-of-memory kill is the `Chaos` workflow and needs Docker.
 
+## How we handle issues (maintenance promise)
+
+- **A first reply within a week** to every new issue, from a maintainer: a question, a label, or a reason why it is out of scope. Issues start with the `needs-triage` label; it comes off at the first reply.
+- **Bugs that lose or corrupt a recording come first**, then bugs in `verify`, then everything else.
+- **Integration requests** ("please support framework X") usually need no work: Pansophical records at the wire, so a framework that calls OpenAI, Anthropic, an OpenAI-compatible API or Ollama through a client that reads the base URL variables, or that sends OpenTelemetry GenAI traces, is recorded as it is. Run `pansophical doctor -- <your command>` to find out. Only a framework that does neither needs a change, and for that please open a coverage-gap issue.
+- **Closed means answered.** We close what is out of scope (see the non-goals in the README) with the reason, and we do not leave requests open to look busy.
+
 ## Reporting security issues
 
 Never in a public issue. See [SECURITY.md](SECURITY.md).
