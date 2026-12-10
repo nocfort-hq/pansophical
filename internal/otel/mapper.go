@@ -58,7 +58,7 @@ func Map(b *Batch) (out []SpanRecord, skipped int) {
 		for _, ss := range rs.GetScopeSpans() {
 			scope := ss.GetScope()
 			for _, sp := range ss.GetSpans() {
-				rec, ok := mapSpan(sp, service, scope)
+				rec, ok := mapSpan(sp, service, scope, nonEmpty(ss.GetSchemaUrl(), rs.GetSchemaUrl()))
 				if !ok {
 					skipped++
 					continue
@@ -71,7 +71,7 @@ func Map(b *Batch) (out []SpanRecord, skipped int) {
 	return out, skipped
 }
 
-func mapSpan(sp *tracepb.Span, service string, scope *commonpb.InstrumentationScope) (SpanRecord, bool) {
+func mapSpan(sp *tracepb.Span, service string, scope *commonpb.InstrumentationScope, schemaURL string) (SpanRecord, bool) {
 	a := flatten(sp.GetAttributes())
 	typ := classify(a)
 	if typ == "" {
@@ -99,6 +99,9 @@ func mapSpan(sp *tracepb.Span, service string, scope *commonpb.InstrumentationSc
 	if scope.GetName() != "" {
 		body["scope"] = clean(scope.GetName()+" "+scope.GetVersion(), 256)
 	}
+	// The schema URL names the version of the semantic conventions the
+	// sender says it follows (decision note 0020).
+	setStr(body, "schema_url", schemaURL)
 	if e := first(a, "error.type"); e != "" {
 		body["error"] = clean(e, maxValueBytes)
 	}
@@ -114,6 +117,11 @@ func mapSpan(sp *tracepb.Span, service string, scope *commonpb.InstrumentationSc
 		setStr(body, "response_model", first(a, "gen_ai.response.model"))
 		setInt(body, "input_tokens", first(a, "gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "llm.token_count.prompt", "llm.usage.prompt_tokens"))
 		setInt(body, "output_tokens", first(a, "gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "llm.token_count.completion", "llm.usage.completion_tokens"))
+		// Cached, cache-write and reasoning tokens stay apart from the input and
+		// output counts: senders disagree on whether those include them.
+		setInt(body, "cached_input_tokens", first(a, "gen_ai.usage.cache_read.input_tokens", "llm.token_count.prompt_details.cache_read"))
+		setInt(body, "cache_write_tokens", first(a, "gen_ai.usage.cache_creation.input_tokens", "llm.token_count.prompt_details.cache_write"))
+		setInt(body, "reasoning_tokens", first(a, "gen_ai.usage.reasoning.output_tokens", "llm.token_count.completion_details.reasoning"))
 		setStr(body, "finish_reasons", first(a, "gen_ai.response.finish_reasons", "llm.response.finish_reason"))
 		setStr(body, "response_id", first(a, "gen_ai.response.id"))
 	case TypeToolCall:
@@ -377,4 +385,76 @@ func nonEmpty(s, def string) string {
 func hashOf(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// knownGenAI is every gen_ai.* attribute name the OpenTelemetry GenAI
+// semantic conventions define as of the version Pansophical was written
+// against, including names that version marks deprecated. Spans can carry
+// other names (newer conventions, or a vendor's own); those are still kept in
+// the record's attribute summary, and pansophical doctor lists them.
+var knownGenAI = map[string]bool{
+	"gen_ai.agent.description": true, "gen_ai.agent.id": true, "gen_ai.agent.name": true,
+	"gen_ai.completion": true, "gen_ai.prompt": true, "gen_ai.system": true,
+	"gen_ai.conversation.id": true, "gen_ai.data_source.id": true,
+	"gen_ai.embeddings.dimension.count": true,
+	"gen_ai.evaluation.explanation":     true, "gen_ai.evaluation.name": true,
+	"gen_ai.evaluation.score.label": true, "gen_ai.evaluation.score.value": true,
+	"gen_ai.input.messages": true, "gen_ai.output.messages": true, "gen_ai.output.type": true,
+	"gen_ai.operation.name": true, "gen_ai.provider.name": true,
+	"gen_ai.request.choice.count": true, "gen_ai.request.encoding_formats": true,
+	"gen_ai.request.frequency_penalty": true, "gen_ai.request.max_tokens": true,
+	"gen_ai.request.model": true, "gen_ai.request.presence_penalty": true,
+	"gen_ai.request.seed": true, "gen_ai.request.stop_sequences": true,
+	"gen_ai.request.temperature": true, "gen_ai.request.top_k": true, "gen_ai.request.top_p": true,
+	"gen_ai.response.finish_reasons": true, "gen_ai.response.id": true, "gen_ai.response.model": true,
+	"gen_ai.system_instructions": true, "gen_ai.token.type": true,
+	"gen_ai.tool.call.arguments": true, "gen_ai.tool.call.id": true, "gen_ai.tool.call.result": true,
+	"gen_ai.tool.definitions": true, "gen_ai.tool.description": true, "gen_ai.tool.name": true, "gen_ai.tool.type": true,
+	"gen_ai.usage.input_tokens": true, "gen_ai.usage.output_tokens": true,
+	"gen_ai.usage.cache_read.input_tokens": true, "gen_ai.usage.cache_creation.input_tokens": true,
+	"gen_ai.usage.reasoning.output_tokens": true,
+	"gen_ai.usage.prompt_tokens":           true, "gen_ai.usage.completion_tokens": true,
+}
+
+// Conventions is what a batch says about the semantic conventions it follows.
+type Conventions struct {
+	// SchemaURLs are the distinct schema URLs of the resources and scopes that sent GenAI spans.
+	SchemaURLs []string
+	// UnknownGenAI are gen_ai.* attribute names that Pansophical does not
+	// know, sorted and without duplicates.
+	UnknownGenAI []string
+}
+
+// ReadConventions looks at the GenAI spans of a batch: the schema URLs they
+// came with and the gen_ai.* attributes Pansophical does not know.
+func ReadConventions(b *Batch) Conventions {
+	urls, unknown := map[string]bool{}, map[string]bool{}
+	for _, rs := range b.Request.GetResourceSpans() {
+		for _, ss := range rs.GetScopeSpans() {
+			for _, sp := range ss.GetSpans() {
+				a := flatten(sp.GetAttributes())
+				if classify(a) == "" {
+					continue
+				}
+				if u := nonEmpty(ss.GetSchemaUrl(), rs.GetSchemaUrl()); u != "" {
+					urls[clean(u, 256)] = true
+				}
+				for k := range a {
+					if strings.HasPrefix(k, "gen_ai.") && !knownGenAI[k] && !strings.HasPrefix(k, "gen_ai.prompt.") && !strings.HasPrefix(k, "gen_ai.completion.") {
+						unknown[clean(k, 128)] = true
+					}
+				}
+			}
+		}
+	}
+	var c Conventions
+	for u := range urls {
+		c.SchemaURLs = append(c.SchemaURLs, u)
+	}
+	for k := range unknown {
+		c.UnknownGenAI = append(c.UnknownGenAI, k)
+	}
+	slices.Sort(c.SchemaURLs)
+	slices.Sort(c.UnknownGenAI)
+	return c
 }

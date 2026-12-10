@@ -423,3 +423,85 @@ func TestRefusedCall(t *testing.T) {
 		}
 	}
 }
+
+// TestTokensAreNeverInvented covers decision note 0020: a model whose replies
+// carried no usage shows "not reported" (never 0, never a negative sum), a
+// model where only some calls reported says how many, and cached, cache-write
+// and reasoning tokens get their own columns instead of being added to the
+// input and output counts.
+func TestTokensAreNeverInvented(t *testing.T) {
+	call := func(seq int64, model string, body map[string]any) adr.Record {
+		body["provider"], body["model"], body["api"], body["status"] = "openai", model, "openai.chat_completions", 200
+		return rec(seq, "pansophical.model_call", body)
+	}
+	in := Input{
+		Meta: Meta{Name: "tokens"},
+		Records: []adr.Record{
+			rec(0, "adr.chain.start", map[string]any{}),
+			call(1, "never-reports", map[string]any{}),
+			call(2, "never-reports", map[string]any{}),
+			call(3, "old-recording", map[string]any{"input_tokens": -1, "output_tokens": -1}), // written before 0020
+			call(4, "sometimes", map[string]any{"input_tokens": 100, "output_tokens": 10}),
+			call(5, "sometimes", map[string]any{}),
+			call(6, "full", map[string]any{"input_tokens": 2006, "output_tokens": 300, "cached_input_tokens": 1920, "reasoning_tokens": 192}),
+			call(7, "zero", map[string]any{"input_tokens": 0, "output_tokens": 0}),
+			rec(8, "adr.chain.end", map[string]any{"records": 9, "reason": "completed"}),
+		},
+		Verify: &adr.Report{ChainID: "chain", Records: 9, LastSeq: 8, Parts: 1, Sealed: true, EndReason: "completed", Signers: []string{"hybrid:test"}},
+	}
+	out := render(t, in, Full)
+	row := func(model string) string {
+		i := strings.Index(out, "<td>"+model+"</td>")
+		if i < 0 {
+			t.Fatalf("no table row for %s", model)
+		}
+		j := strings.Index(out[i:], "</tr>")
+		return out[i : i+j]
+	}
+	for _, c := range []struct{ model, want, not string }{
+		{"never-reports", `<td class="n">2</td><td class="n">not reported</td><td class="n">not reported</td>`, ">-"},
+		{"old-recording", `<td class="n">1</td><td class="n">not reported</td><td class="n">not reported</td>`, ">-"},
+		{"sometimes", `100 (1 of 2 calls)</td><td class="n">10 (1 of 2 calls)`, ""},
+		{"full", `<td class="n">2006</td><td class="n">300</td><td class="n">1920</td><td class="n">not reported</td><td class="n">192</td>`, ""},
+		{"zero", `<td class="n">0</td><td class="n">0</td>`, "not reported</td><td class=\"n\">not reported</td><td class=\"n\">not reported</td><td class=\"n\">not reported"},
+	} {
+		r := row(c.model)
+		if !strings.Contains(r, c.want) {
+			t.Errorf("%s: row is\n%s\nwant it to contain\n%s", c.model, r, c.want)
+		}
+		if c.not != "" && strings.Contains(r, c.not) && c.model != "zero" {
+			t.Errorf("%s: row contains %q:\n%s", c.model, c.not, r)
+		}
+	}
+	if !strings.Contains(out, `<th class="n">Cached input</th>`) {
+		t.Error("the cached-input column is missing though a model reported it")
+	}
+	if !strings.Contains(out, "never-reports · tokens not reported") {
+		t.Error("a call without usage should say its tokens were not reported")
+	}
+	// A recording where nothing reports cached or reasoning tokens has no such columns.
+	plain := render(t, sample(), Full)
+	if strings.Contains(plain, `<th class="n">Cached input</th>`) {
+		t.Error("extra token columns shown though no model reported them")
+	}
+}
+
+func TestHeadlineTokens(t *testing.T) {
+	for _, c := range []struct {
+		body map[string]any
+		want string
+	}{
+		{map[string]any{}, "tokens not reported"},
+		{map[string]any{"input_tokens": -1, "output_tokens": -1}, "tokens not reported"},
+		{map[string]any{"input_tokens": 5, "output_tokens": 7}, "5 in / 7 out tokens"},
+		{map[string]any{"input_tokens": 0, "output_tokens": 0}, "0 in / 0 out tokens"},
+		{map[string]any{"input_tokens": 9}, "9 in / not reported out tokens"},
+	} {
+		c.body["provider"], c.body["model"] = "openai", "m"
+		in := Input{Meta: Meta{Name: "h"}, Verify: &adr.Report{ChainID: "chain", Records: 1, Parts: 1, Sealed: true, EndReason: "completed"},
+			Records: []adr.Record{rec(0, "pansophical.model_call", c.body)}}
+		if out := render(t, in, Full); !strings.Contains(out, "openai m · "+c.want) {
+			t.Errorf("%v: headline lacks %q", c.body, c.want)
+		}
+	}
+}

@@ -28,6 +28,7 @@ type page struct {
 	Verify                  verifyView
 	Counts                  []kv
 	Models                  []modelRow
+	TokenDetails            bool // some model reported cached, cache-write or reasoning tokens
 	Tools                   []toolRow
 	Offered                 []string
 	Identities              []string
@@ -51,8 +52,54 @@ type verifyView struct {
 
 type modelRow struct {
 	Source, Provider, Model string
-	Calls, In, Out, Errors  int64
+	Calls, Errors           int64
+	// Token counts add up only the calls that reported them (decision note
+	// 0020); the page says "not reported" or "N of M calls" instead of showing
+	// a 0 that nobody reported.
+	In, Out, Cached, Write, Reason tokenSum
 }
+
+// tokenSum is one token count summed over a model's calls.
+type tokenSum struct {
+	Sum      int64 // over the calls that reported it
+	Reported int64 // how many calls reported it
+}
+
+func (t *tokenSum) add(m map[string]any, key string) {
+	if n, ok := num(m, key); ok && n >= 0 {
+		t.Sum += n
+		t.Reported++
+	}
+}
+
+// The page's token cells.
+func (r modelRow) InText() string     { return r.In.text(r.Calls) }
+func (r modelRow) OutText() string    { return r.Out.text(r.Calls) }
+func (r modelRow) CachedText() string { return r.Cached.text(r.Calls) }
+func (r modelRow) WriteText() string  { return r.Write.text(r.Calls) }
+func (r modelRow) ReasonText() string { return r.Reason.text(r.Calls) }
+
+// text is what the page shows for a model with the given number of calls.
+func (t tokenSum) text(calls int64) string {
+	switch {
+	case t.Reported == 0:
+		return notReported
+	case t.Reported < calls:
+		return fmt.Sprintf("%d (%d of %d calls)", t.Sum, t.Reported, calls)
+	}
+	return strconv.FormatInt(t.Sum, 10)
+}
+
+// tokenWord is one count of a single call for a headline: the number, or
+// "not reported". Older recordings wrote -1 for a count the reply did not carry.
+func tokenWord(m map[string]any, key string) string {
+	if n, ok := num(m, key); ok && n >= 0 {
+		return strconv.FormatInt(n, 10)
+	}
+	return notReported
+}
+
+const notReported = "not reported"
 
 type toolRow struct {
 	Source, Name string
@@ -544,9 +591,11 @@ func (b *builder) describe(r adr.Record, m map[string]any) (title, class, status
 	}
 	switch r.Type {
 	case "pansophical.model_call":
-		in, _ := num(m, "input_tokens")
-		out, _ := num(m, "output_tokens")
-		title = fmt.Sprintf("%s %s · %d in / %d out tokens", str(m, "provider"), nonEmpty(str(m, "model"), "unknown model"), in, out)
+		counts := "tokens not reported"
+		if tokenWord(m, "input_tokens") != notReported || tokenWord(m, "output_tokens") != notReported {
+			counts = tokenWord(m, "input_tokens") + " in / " + tokenWord(m, "output_tokens") + " out tokens"
+		}
+		title = fmt.Sprintf("%s %s · %s", str(m, "provider"), nonEmpty(str(m, "model"), "unknown model"), counts)
 		if tc, _ := m["tool_calls"].([]any); len(tc) > 0 {
 			title += fmt.Sprintf(" · asked for %d tool(s)", len(tc))
 		}
@@ -673,10 +722,11 @@ func (b *builder) summary() {
 				models[k] = mr
 			}
 			mr.Calls++
-			in, _ := num(m, "input_tokens")
-			out, _ := num(m, "output_tokens")
-			mr.In += in
-			mr.Out += out
+			mr.In.add(m, "input_tokens")
+			mr.Out.add(m, "output_tokens")
+			mr.Cached.add(m, "cached_input_tokens")
+			mr.Write.add(m, "cache_write_tokens")
+			mr.Reason.add(m, "reasoning_tokens")
 			if b.p.Rows[i].Class == clsErr {
 				mr.Errors++
 			}
@@ -735,7 +785,11 @@ func (b *builder) summary() {
 	for _, k := range slices.SortedFunc(maps.Keys(models), func(a, c mkey) int {
 		return strings.Compare(a.src+"\x00"+a.prov+"\x00"+a.model, c.src+"\x00"+c.prov+"\x00"+c.model)
 	}) {
-		p.Models = append(p.Models, *models[k])
+		mr := *models[k]
+		p.Models = append(p.Models, mr)
+		if mr.Cached.Reported+mr.Write.Reported+mr.Reason.Reported > 0 {
+			p.TokenDetails = true
+		}
 	}
 	for _, k := range slices.SortedFunc(maps.Keys(tools), func(a, c tkey) int {
 		return strings.Compare(a.src+"\x00"+a.name, c.src+"\x00"+c.name)

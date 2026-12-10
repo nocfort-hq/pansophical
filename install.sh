@@ -76,9 +76,8 @@ say "  ok      SHA-256 matches checksums.txt"
 
 identity="$repo/.github/workflows/release.yml@refs/tags/v$version"
 if command -v cosign >/dev/null 2>&1; then
-  fetch "$base/checksums.txt.sig" "$tmp/checksums.txt.sig" || fail "could not download the signature"
-  fetch "$base/checksums.txt.pem" "$tmp/checksums.txt.pem" || fail "could not download the signing certificate"
-  cosign verify-blob --certificate "$tmp/checksums.txt.pem" --signature "$tmp/checksums.txt.sig" \
+  fetch "$base/checksums.txt.sigstore.json" "$tmp/checksums.txt.sigstore.json" || fail "could not download the signature bundle"
+  cosign verify-blob --bundle "$tmp/checksums.txt.sigstore.json" \
     --certificate-identity "$identity" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
     "$tmp/checksums.txt" >/dev/null 2>&1 || fail "cosign signature check failed; nothing was installed"

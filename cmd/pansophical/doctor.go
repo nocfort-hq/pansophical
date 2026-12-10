@@ -58,6 +58,10 @@ type doctorSeen struct {
 	Spans      int            `json:"spans"`
 	GenAISpans int            `json:"genai_spans"`
 	ModelSpans int            `json:"model_call_spans"`
+	// SchemaURLs are the semantic-conventions versions the spans said they follow.
+	SchemaURLs []string `json:"schema_urls,omitempty"`
+	// UnknownGenAI are gen_ai.* attributes this Pansophical does not know.
+	UnknownGenAI []string `json:"unknown_genai_attributes,omitempty"`
 }
 
 type doctorReport struct {
@@ -66,6 +70,8 @@ type doctorReport struct {
 	App     *doctorApp     `json:"app,omitempty"`
 	Seen    *doctorSeen    `json:"seen,omitempty"`
 	Verdict doctor.Verdict `json:"verdict,omitzero"`
+	// Notes are things worth knowing that do not change the verdict.
+	Notes []string `json:"notes,omitempty"`
 }
 
 // doctorCounter takes the model proxy's copies and the receiver's spans,
@@ -78,10 +84,11 @@ type doctorCounter struct {
 
 	spans, genAI, model int
 	langs               map[string]bool
+	schemaURLs, unknown map[string]bool
 }
 
 func newDoctorCounter() *doctorCounter {
-	return &doctorCounter{proxied: map[string]int{}, first: make(chan struct{}), langs: map[string]bool{}}
+	return &doctorCounter{proxied: map[string]int{}, first: make(chan struct{}), langs: map[string]bool{}, schemaURLs: map[string]bool{}, unknown: map[string]bool{}}
 }
 
 func (c *doctorCounter) Submit(ex *proxy.Exchange) {
@@ -97,8 +104,15 @@ func (c *doctorCounter) Health() recorder.Health       { return recorder.Health{
 
 func (c *doctorCounter) submitSpans(b *otel.Batch) bool {
 	recs, _ := otel.Map(b)
+	conv := otel.ReadConventions(b)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for _, u := range conv.SchemaURLs {
+		c.schemaURLs[u] = true
+	}
+	for _, k := range conv.UnknownGenAI {
+		c.unknown[k] = true
+	}
 	c.spans += b.Spans
 	c.genAI += len(recs)
 	for _, r := range recs {
@@ -187,11 +201,20 @@ func doctorCommand(args []string, stdout, stderr io.Writer) int {
 	for l := range count.langs {
 		obs.Languages = append(obs.Languages, l)
 	}
+	schemaURLs, unknown := sortedKeys(count.schemaURLs), sortedKeys(count.unknown)
 	count.mu.Unlock()
 	sort.Strings(obs.Languages)
 
 	rep.Verdict = doctor.Diagnose(obs)
-	rep.Seen = &doctorSeen{Proxied: obs.Proxied, Watched: obs.Direct != nil, Spans: obs.Spans, GenAISpans: obs.GenAISpans, ModelSpans: obs.ModelSpans}
+	rep.Seen = &doctorSeen{Proxied: obs.Proxied, Watched: obs.Direct != nil, Spans: obs.Spans, GenAISpans: obs.GenAISpans, ModelSpans: obs.ModelSpans, SchemaURLs: schemaURLs, UnknownGenAI: unknown}
+	if len(unknown) > 0 {
+		shown := unknown
+		if len(shown) > 10 {
+			shown = append(slices.Clone(shown[:10]), fmt.Sprintf("and %d more", len(unknown)-10))
+		}
+		rep.Notes = append(rep.Notes, "The spans carry GenAI attributes this Pansophical does not know ("+strings.Join(shown, ", ")+"). They come from newer or custom conventions"+
+			schemaSuffix(schemaURLs)+". They are still kept in each span's attribute summary, but fields Pansophical fills from known names (model, tokens, tool name) may be missing for them.")
+	}
 	for _, s := range rep.Verdict.Skipped {
 		if rep.Seen.Around == nil {
 			rep.Seen.Around = map[string]int{}
@@ -393,12 +416,21 @@ func printDoctor(w io.Writer, rep doctorReport, asJSON bool) {
 		fmt.Fprintf(&b, "  calls around Pansophical to known model providers: %s\n", countList(s.Around))
 	}
 	fmt.Fprintf(&b, "  OpenTelemetry spans: %d (%d GenAI, %d model calls)\n", s.Spans, s.GenAISpans, s.ModelSpans)
+	if len(s.SchemaURLs) > 0 {
+		fmt.Fprintf(&b, "  semantic conventions they follow: %s\n", strings.Join(s.SchemaURLs, ", "))
+	}
 	v := rep.Verdict
 	b.WriteString("\nVerdict\n  " + v.Summary + "\n")
 	if len(v.Advice) > 0 {
 		b.WriteString("\nWhat to change\n")
 		for _, line := range v.Advice {
 			b.WriteString("  - " + line + "\n")
+		}
+	}
+	if len(rep.Notes) > 0 {
+		b.WriteString("\nNotes\n")
+		for _, n := range rep.Notes {
+			b.WriteString("  - " + n + "\n")
 		}
 	}
 	b.WriteString("\n" + v.Rollback + "\n")
@@ -419,4 +451,20 @@ func countList(m map[string]int) string {
 		parts = append(parts, fmt.Sprintf("%s %d", k, m[k]))
 	}
 	return strings.Join(parts, ", ")
+}
+
+func sortedKeys(m map[string]bool) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func schemaSuffix(urls []string) string {
+	if len(urls) == 0 {
+		return " (the spans name no schema version)"
+	}
+	return " (schema " + strings.Join(urls, ", ") + ")"
 }

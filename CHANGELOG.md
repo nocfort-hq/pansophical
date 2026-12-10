@@ -4,8 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-07
+
+First public release.
+
 ### Fixed
 
+- A model reply with no token usage was recorded as `-1` tokens, and the report showed "-1 in / -1 out" and subtracted it from the model's totals. The record now leaves the field out and the report says "not reported" (decision note 0020). Recordings made before this change show the same words; their `-1` is read as not reported.
 - A sealing run killed half way no longer leaves a half-written part that `verify` reports as damage and that sealing again could not repair. The sealer now writes its part under a temporary name and moves it into place when complete (decision note 0018).
 - Recording keys are written whole or not at all (temporary file, then move), a rotation killed half way can be run again to finish instead of failing on the leftovers, and a recording key missing its public copy gets it back on the next start.
 - When a provider cut a stream off, the recording said "client went away during the response". It now records the provider's read error.
@@ -13,8 +18,16 @@ All notable changes to this project are documented here. The format follows [Kee
 - `pansophical mcp --http URL` sent requests to `URL` plus a trailing slash (`/mcp` became `/mcp/`). Servers that serve `/mcp` only, such as the official MCP Python SDK's, answered with a redirect to their own address, which took the client around the recorder. The proxy now sends the upstream's URL as written when the client uses the proxy's own URL as the endpoint. Found by the conformance suite (decision note 0014).
 - The proxy now answers 400 to a request path with a `.` or `..` segment (also written `%2e%2e`). It used to pass such paths on, so an upstream that tidies paths could serve a path outside the one you configured, such as `/v1/../admin` (decision note 0019).
 
+- The model proxy no longer cuts off about one streamed reply in a thousand under load. Go's HTTP server closes a request's body once the reply starts if the body was not yet read to its end, and the proxy's upstream transport reads past the last byte to check for the end while it sends the request; when the two met, the upstream connection was dropped mid-reply. The proxy now serves each request full duplex, which also lets an upstream answer before it has read the whole request. Found by the new overhead benchmark (decision note 0010).
+- Copies lost because they could not be written (for example on a full disk) are now counted in the "could not be recorded" warning at the end of a run and in `/healthz` `dropped`; before, only copies dropped from a full queue were counted.
+- While copies cannot be written, the recorder retries the pending gap every second instead of waiting for the next call, so `--require-record` lets calls through again about a second after the disk has room.
+- A plain recording part is retired after a failed write (for example a full disk that took half a record), so the next record starts a new part instead of landing on the torn line and making `verify` fail (decision note 0010).
+
 ### Added
 
+- Cached input, cache-write and reasoning tokens are recorded as fields of their own (`cached_input_tokens`, `cache_write_tokens`, `reasoning_tokens`) for OpenAI chat and responses, Anthropic and OpenTelemetry spans, and shown in the report as separate columns. They are never added to the input and output counts, because providers disagree on whether those include them. The report says tokens are as the provider reported them.
+- OpenTelemetry spans now record the schema URL they name, and `pansophical doctor` prints it and lists any `gen_ai.*` attribute it does not know.
+- Pre-release checks from the competitor review (decision note 0021): a test that a client abandoning a stream leaves the partial reply and tool call recorded and the session verifying; a fuzz test that a redacted or summary report shows no 8-character run of payload text (in the weekly fuzz job); OpenTelemetry checks, including the official Python gRPC exporter in the conformance suite; the pages "Pansophical and tracing tools" and "What stays free"; the maintenance promise (a first reply within a week) and an integration-request issue template.
 - Security self-review against OWASP ASVS level 2 (decision note 0019), with tests for hostile request paths and hostile recordings, and an `OSV-Scanner` and `Semgrep` workflow (`security.yml`) that runs on pull requests, on main and weekly.
 - Conformance suite (decision note 0014): fixture agents on the official OpenAI (Python and Node), Anthropic, MCP, OpenTelemetry and LangChain4j SDKs run under `pansophical record` against a scripted model, and each recording is compared with the tool log the fixture wrote itself: calls, arguments, order, results, model calls (retries included), MCP messages and OpenTelemetry spans, and `verify`. A `conformance` CI job runs it on Linux, macOS and Windows.
 
@@ -26,25 +39,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - Linux Arm64 now runs the unit tests and the conformance suite on every pull request. The release check starts the container image, records through it and verifies the recording outside the container.
 
 - Chaos tests (decision note 0018): provider faults (reset, cut-off and stalled streams, slow answers, garbage, a provider that is down), wall clock jumps, kills at random moments under load, kills of the sealer at every step, kills during key rotation, and a weekly and per-pull-request out-of-memory kill of the container image.
-
-### Changed
-
-- `pansophical doctor` now tells Azure OpenAI users how to record it (point `azure_endpoint` at the proxy) instead of saying the proxy cannot. The conformance suite showed the proxy handles Azure's paths, `api-version` query and `api-key` header unchanged. Bedrock, Vertex AI and Gemini remain unsupported.
-- Docs: `--redact` is described as all or nothing, with its limits.
-- Reports and the recordings index use the new NOCFort shield mark and brand colours (indigo and gold), with a light and a dark version of the mark.
-
-## [0.1.0] - 2026-12-05
-
-First public release.
-
-### Fixed
-
-- The model proxy no longer cuts off about one streamed reply in a thousand under load. Go's HTTP server closes a request's body once the reply starts if the body was not yet read to its end, and the proxy's upstream transport reads past the last byte to check for the end while it sends the request; when the two met, the upstream connection was dropped mid-reply. The proxy now serves each request full duplex, which also lets an upstream answer before it has read the whole request. Found by the new overhead benchmark (decision note 0010).
-- Copies lost because they could not be written (for example on a full disk) are now counted in the "could not be recorded" warning at the end of a run and in `/healthz` `dropped`; before, only copies dropped from a full queue were counted.
-- While copies cannot be written, the recorder retries the pending gap every second instead of waiting for the next call, so `--require-record` lets calls through again about a second after the disk has room.
-- A plain recording part is retired after a failed write (for example a full disk that took half a record), so the next record starts a new part instead of landing on the torn line and making `verify` fail (decision note 0010).
-
-### Added
 
 - Install in one line, release pipeline and outside trial (decision note 0013):
   - `install.sh` (macOS, Linux) and `install.ps1` (Windows), attached to every release and listed in the signed `checksums.txt`. They find the OS and chip, stop if the archive's SHA-256 does not match, check the cosign signature when cosign is installed, install both binaries to `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\pansophical`) without `sudo` or administrator rights, and print the next step. `PANSOPHICAL_VERSION`, `PANSOPHICAL_INSTALL_DIR` and `PANSOPHICAL_BASE_URL` change what and where.
@@ -82,3 +76,10 @@ First public release.
 - Go library `nocfort-adr/adr`: chain writer with rotation into parts, gap and seal records; offline verifier that reports edited, deleted, inserted, reordered and cut-off records, wrong signers and format violations; Ed25519 key generation and PEM files. Standard library only.
 - `nocfort-adr keygen` and `nocfort-adr verify` commands.
 - Repository skeleton: `pansophical version`, CI (lint, tests on Linux, macOS and Windows, govulncheck, secret scanning), release workflow with signed artefacts, SBOMs and provenance, OpenSSF Scorecard, contribution and security policies.
+
+### Changed
+
+- The soak and load tests now count open files on macOS too (through `lsof`); before, that check read zero there and could not catch a file leak in the 24-hour soak on a Mac.
+- `pansophical doctor` now tells Azure OpenAI users how to record it (point `azure_endpoint` at the proxy) instead of saying the proxy cannot. The conformance suite showed the proxy handles Azure's paths, `api-version` query and `api-key` header unchanged. Bedrock, Vertex AI and Gemini remain unsupported.
+- Docs: `--redact` is described as all or nothing, with its limits.
+- Reports and the recordings index use the new NOCFort shield mark and brand colours (indigo and gold), with a light and a dark version of the mark.
