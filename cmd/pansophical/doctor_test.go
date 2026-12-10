@@ -53,6 +53,18 @@ func doctorAgent(mode string) int {
 		time.Sleep(time.Minute) // a long-running agent: doctor stops it
 	case "doctor-around":
 		_ = call("https://api.openai.com/v1/chat/completions")
+	case "doctor-newspans":
+		td := otlpTraces(otlpSpan("chat gpt-test", "gen_ai.operation.name", "chat", "gen_ai.request.model", "gpt-test", "gen_ai.future.thing", "x", "gen_ai.provider.name", "openai"))
+		td.ResourceSpans[0].ScopeSpans[0].SchemaUrl = "https://opentelemetry.io/schemas/1.99.0"
+		body, _ := protojson.Marshal(td)
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")+"/v1/traces", bytes.NewReader(body)) //nolint:gosec // URL set by doctor
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req) //nolint:gosec // URL set by doctor
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "doctor agent:", err)
+			return 9
+		}
+		_ = resp.Body.Close()
 	case "doctor-spans":
 		sp := otlpSpan("GET /health", "http.request.method", "GET")
 		td := otlpTraces(sp)
@@ -208,5 +220,24 @@ func TestDoctorUsageAndChecks(t *testing.T) {
 	if code != exitUsage || !strings.Contains(out.String(), "fail  recordings folder") || !strings.Contains(out.String(), "fail  provider addresses") ||
 		!strings.Contains(out.String(), "Fix the failed check") {
 		t.Errorf("failed checks = %d:\n%s", code, out.String())
+	}
+}
+
+// TestDoctorFlagsUnknownGenAIAttributes covers decision note 0020: doctor
+// shows the semantic-conventions version the spans name and lists gen_ai.*
+// attributes it does not know, without changing the verdict.
+func TestDoctorFlagsUnknownGenAIAttributes(t *testing.T) {
+	code, out, stderr := runDoctor(t, "doctor-newspans")
+	for _, want := range []string{"semantic conventions they follow: https://opentelemetry.io/schemas/1.99.0", "Notes", "gen_ai.future.thing"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q (exit %d):\n%s\n%s", want, code, out, stderr)
+		}
+	}
+	if strings.Contains(out, "gen_ai.provider.name") {
+		t.Errorf("a known attribute was flagged:\n%s", out)
+	}
+	code, out, _ = runDoctor(t, "doctor-newspans", "--json")
+	if !strings.Contains(out, `"unknown_genai_attributes"`) || !strings.Contains(out, `"schema_urls"`) {
+		t.Errorf("JSON lacks the convention fields (exit %d):\n%s", code, out)
 	}
 }

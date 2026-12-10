@@ -663,11 +663,23 @@ func TestMCPHTTP(t *testing.T) {
 	checkMCP(t, r)
 }
 
+// TestOpenTelemetryIntake sends the same spans with the official Python
+// exporters over OTLP/HTTP (protobuf) and over OTLP/gRPC, to the one address
+// `record` sets, and checks the recording against what was sent.
 func TestOpenTelemetryIntake(t *testing.T) {
+	for _, transport := range []struct{ name, module string }{
+		{"http", "opentelemetry.exporter.otlp.proto.http.trace_exporter"},
+		{"grpc", "opentelemetry.exporter.otlp.proto.grpc.trace_exporter"},
+	} {
+		t.Run(transport.name, func(t *testing.T) { openTelemetryIntake(t, transport.name, transport.module) })
+	}
+}
+
+func openTelemetryIntake(t *testing.T, transport, module string) {
 	py := python()
-	need(t, pyHas(py, "opentelemetry.sdk.trace", "opentelemetry.exporter.otlp.proto.http.trace_exporter"), "python with the OpenTelemetry SDK and OTLP/HTTP exporter")
+	need(t, pyHas(py, "opentelemetry.sdk.trace", module), "python with the OpenTelemetry SDK and the OTLP/"+transport+" exporter")
 	r := newRun(t, scripted.Standard)
-	out, err := r.record([]string{"--no-encrypt"}, py, fixtureDir("python", "otel_spans.py"))
+	out, err := r.record([]string{"--no-encrypt"}, py, fixtureDir("python", "otel_spans.py"), transport)
 	if err != nil {
 		t.Fatalf("record failed: %v\n%s", err, out)
 	}

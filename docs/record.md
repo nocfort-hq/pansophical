@@ -28,10 +28,10 @@ The proxy runs in its own process. If it fails, it is restarted on the same port
 | Record | When | What it holds |
 | --- | --- | --- |
 | `pansophical.process_start` | Start | Command (secrets removed), proxy addresses, upstreams, recording key or `"encryption":"off"`, flags in force |
-| `pansophical.model_call` | Each model exchange | Provider, API, model, streaming, HTTP status, latency, input and output tokens, tools offered, finish reason, request and reply bodies (as blobs), `traceparent`, who the app says the call is for |
+| `pansophical.model_call` | Each model exchange | Provider, API, model, streaming, HTTP status, latency, input and output tokens (left out when the reply carried none), cached input, cache-write and reasoning tokens (only when reported, kept apart from the other two), tools offered, finish reason, request and reply bodies (as blobs), `traceparent`, who the app says the call is for |
 | `pansophical.tool_requested` | A reply asks for a tool | Tool call ID, tool name, arguments and their hash |
 | `pansophical.tool_result` | The next request carries the tool's output | Tool call ID, content hash and size |
-| `pansophical.span_model_call`, `span_tool_call`, `span_agent`, `span_retrieval` | A GenAI span arrives | What the trace reports: model and tokens, tool name, agent, retrieved document IDs and scores (IDs and hashes only) |
+| `pansophical.span_model_call`, `span_tool_call`, `span_agent`, `span_retrieval` | A GenAI span arrives | What the trace reports: model and tokens (same fields as above), the semantic-conventions version it names (`schema_url`), tool name, agent, retrieved document IDs and scores (IDs and hashes only) |
 | `pansophical.process_exit` | Your command exits | Exit code, duration |
 | `adr.gap` | Copies were lost | How many, and why |
 | `adr.chain.end` | End | How the recording ended |

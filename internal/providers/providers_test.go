@@ -172,6 +172,9 @@ func TestParse(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Parse(tc.provider, tc.path, []byte(tc.req), []byte(tc.resp))
+			// These cases do not carry cached or reasoning counts; the
+			// extra-token cases are in TestTokenDetails.
+			tc.want.CachedInputTokens, tc.want.CacheWriteTokens, tc.want.ReasoningTokens = -1, -1, -1
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("Parse() =\n%+v\nwant\n%+v", got, tc.want)
 			}
@@ -223,5 +226,58 @@ func TestIdentityFields(t *testing.T) {
 		if strings.Join(got, ",") != c.want {
 			t.Errorf("%s %s: got %v, want %s", c.provider, c.path, got, c.want)
 		}
+	}
+}
+
+// TestTokenDetails covers decision note 0020: cached, cache-write and
+// reasoning tokens are read into their own fields, and anything the reply does
+// not carry stays -1 (not reported), never 0.
+func TestTokenDetails(t *testing.T) {
+	type counts struct{ in, out, cached, write, reasoning int64 }
+	tests := []struct {
+		name, provider, path, resp string
+		want                       counts
+	}{
+		{"openai chat", "openai", "/chat/completions",
+			`{"model":"m","choices":[],"usage":{"prompt_tokens":2006,"completion_tokens":300,"prompt_tokens_details":{"cached_tokens":1920},"completion_tokens_details":{"reasoning_tokens":192}}}`,
+			counts{2006, 300, 1920, -1, 192}},
+		{"openai chat, details say zero", "openai", "/chat/completions",
+			`{"model":"m","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}`,
+			counts{10, 5, 0, -1, 0}},
+		{"openai chat, no usage", "openai", "/chat/completions",
+			`{"model":"m","choices":[{"index":0,"finish_reason":"stop","message":{"content":"hi"}}]}`,
+			counts{-1, -1, -1, -1, -1}},
+		{"openai chat, usage null", "openai", "/chat/completions",
+			`{"model":"m","choices":[],"usage":null}`,
+			counts{-1, -1, -1, -1, -1}},
+		{"openai chat stream without include_usage", "openai", "/chat/completions",
+			sse(`data: {"model":"m","choices":[{"index":0,"delta":{"content":"hi"}}]}`, `data: {"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`, "data: [DONE]"),
+			counts{-1, -1, -1, -1, -1}},
+		{"openai chat stream with usage", "openai", "/chat/completions",
+			sse(`data: {"model":"m","choices":[{"index":0,"delta":{"content":"hi"}}],"usage":null}`,
+				`data: {"model":"m","choices":[],"usage":{"prompt_tokens":50,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":32},"completion_tokens_details":{"reasoning_tokens":2}}}`, "data: [DONE]"),
+			counts{50, 4, 32, -1, 2}},
+		{"openai responses", "openai", "/responses",
+			`{"model":"m","status":"completed","output":[],"usage":{"input_tokens":100,"output_tokens":40,"input_tokens_details":{"cached_tokens":64},"output_tokens_details":{"reasoning_tokens":16}}}`,
+			counts{100, 40, 64, -1, 16}},
+		{"anthropic", "anthropic", "/v1/messages",
+			`{"model":"c","content":[],"stop_reason":"end_turn","usage":{"input_tokens":20,"output_tokens":6,"cache_read_input_tokens":900,"cache_creation_input_tokens":1500}}`,
+			counts{20, 6, 900, 1500, -1}},
+		{"anthropic stream", "anthropic", "/v1/messages",
+			sse(`data: {"type":"message_start","message":{"model":"c","content":[],"usage":{"input_tokens":11,"output_tokens":1,"cache_read_input_tokens":7,"cache_creation_input_tokens":0}}}`,
+				`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":15}}`),
+			counts{11, 15, 7, 0, -1}},
+		{"anthropic without cache fields", "anthropic", "/v1/messages",
+			`{"model":"c","content":[],"usage":{"input_tokens":3,"output_tokens":4}}`,
+			counts{3, 4, -1, -1, -1}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Parse(tc.provider, tc.path, []byte(`{"model":"m"}`), []byte(tc.resp))
+			got := counts{c.InputTokens, c.OutputTokens, c.CachedInputTokens, c.CacheWriteTokens, c.ReasoningTokens}
+			if got != tc.want {
+				t.Errorf("tokens (in, out, cached, cache write, reasoning) = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

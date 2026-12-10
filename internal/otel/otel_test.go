@@ -358,6 +358,9 @@ func TestQueueFullGivesPartialSuccess(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/x-protobuf" {
+		t.Errorf("a protobuf request got a %q answer, want application/x-protobuf", ct)
+	}
 	// Decode as ExportTraceServiceResponse: field 1 {rejected_spans=1, error_message=2}.
 	if !bytes.Contains(body, []byte(busyMessage)) || body[3] != 2 {
 		t.Errorf("partial success = %x", body)
@@ -435,5 +438,72 @@ func BenchmarkMap10k(b *testing.B) {
 			b.Fatal(err)
 		}
 		Map(&Batch{Request: td})
+	}
+}
+
+// TestProtobufAnswersAreProtobuf: whatever the encoding of the request, the
+// answer comes back in the same one with the right content type, including
+// when the content type carries parameters and when the body is gzip.
+func TestProtobufAnswersAreProtobuf(t *testing.T) {
+	s := &sink{}
+	_, addr := start(t, s)
+	pb, _ := proto.Marshal(traces(span("a", str("gen_ai.operation.name", "chat"))))
+	for _, ct := range []string{"application/x-protobuf", "application/x-protobuf; charset=utf-8", "application/protobuf", "Application/X-Protobuf"} {
+		resp, body := post(t, "http://"+addr+"/v1/traces", ct, "", pb)
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/x-protobuf" || len(body) != 0 {
+			t.Errorf("%q: status %d, answer type %q, body %x", ct, resp.StatusCode, resp.Header.Get("Content-Type"), body)
+		}
+	}
+	for _, ct := range []string{"application/json", "application/json; charset=utf-8"} {
+		resp, body := post(t, "http://"+addr+"/v1/traces", ct, "", []byte(`{"resourceSpans":[]}`))
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/json" || string(body) != "{}" {
+			t.Errorf("%q: status %d, answer type %q, body %q", ct, resp.StatusCode, resp.Header.Get("Content-Type"), body)
+		}
+	}
+	if resp, _ := post(t, "http://"+addr+"/v1/traces", "text/plain", "", pb); resp.StatusCode != http.StatusUnsupportedMediaType {
+		t.Errorf("text/plain: status %d, want 415", resp.StatusCode)
+	}
+}
+
+// TestTokenDetailsAndConventions covers decision note 0020: cached, cache-write
+// and reasoning tokens are recorded as their own fields, a span with no usage
+// has no token fields, the schema URL is kept, and unknown gen_ai.* attributes
+// are reported for doctor.
+func TestTokenDetailsAndConventions(t *testing.T) {
+	const schema = "https://opentelemetry.io/schemas/1.37.0"
+	td := traces(
+		span("chat gpt", str("gen_ai.operation.name", "chat"), str("gen_ai.request.model", "gpt-x"),
+			num("gen_ai.usage.input_tokens", 2006), num("gen_ai.usage.output_tokens", 300),
+			num("gen_ai.usage.cache_read.input_tokens", 1920), num("gen_ai.usage.cache_creation.input_tokens", 64),
+			num("gen_ai.usage.reasoning.output_tokens", 192),
+			str("gen_ai.future.thing", "x"), str("gen_ai.prompt.0.role", "user")),
+		span("chat bare", str("gen_ai.operation.name", "chat"), str("gen_ai.request.model", "gpt-y")),
+	)
+	td.ResourceSpans[0].ScopeSpans[0].SchemaUrl = schema
+	b := &Batch{Request: td, Spans: 2}
+	recs, _ := Map(b)
+	if len(recs) != 2 {
+		t.Fatalf("records = %d", len(recs))
+	}
+	full, bare := recs[0].Body, recs[1].Body
+	for k, want := range map[string]int64{"input_tokens": 2006, "output_tokens": 300, "cached_input_tokens": 1920, "cache_write_tokens": 64, "reasoning_tokens": 192} {
+		if full[k] != want {
+			t.Errorf("%s = %v, want %d", k, full[k], want)
+		}
+	}
+	for _, k := range []string{"input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens", "reasoning_tokens"} {
+		if _, ok := bare[k]; ok {
+			t.Errorf("a span without usage has %q = %v", k, bare[k])
+		}
+	}
+	if full["schema_url"] != schema || bare["schema_url"] != schema {
+		t.Errorf("schema_url = %v, %v", full["schema_url"], bare["schema_url"])
+	}
+	c := ReadConventions(b)
+	if len(c.SchemaURLs) != 1 || c.SchemaURLs[0] != schema {
+		t.Errorf("schema URLs = %v", c.SchemaURLs)
+	}
+	if len(c.UnknownGenAI) != 1 || c.UnknownGenAI[0] != "gen_ai.future.thing" {
+		t.Errorf("unknown gen_ai attributes = %v, want only gen_ai.future.thing", c.UnknownGenAI)
 	}
 }

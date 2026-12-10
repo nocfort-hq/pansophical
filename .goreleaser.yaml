@@ -1,5 +1,5 @@
 # GoReleaser v2. Release = static binaries for 6 OS/arch pairs, checksums,
-# CycloneDX SBOMs, a cosign keyless signature on the checksum file, the
+# CycloneDX SBOMs, a cosign keyless signature bundle on the checksum file, the
 # install scripts, the Homebrew cask, the Scoop manifest and a signed
 # ghcr.io image (decision note 0013). Releases stay drafts: a person
 # publishes each one.
@@ -65,12 +65,10 @@ sboms:
 
 signs:
   - cmd: cosign
-    signature: "${artifact}.sig"
-    certificate: "${artifact}.pem"
+    signature: "${artifact}.sigstore.json"
     args:
       - sign-blob
-      - "--output-certificate=${certificate}"
-      - "--output-signature=${signature}"
+      - "--bundle=${signature}"
       - "${artifact}"
       - "--yes"
     artifacts: checksum

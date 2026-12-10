@@ -119,7 +119,7 @@ func TestModelCallsToolsAndDedup(t *testing.T) {
 	if err := json.Unmarshal(first.Body, &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.API != "openai.chat_completions" || body.InputTokens != 10 || body.OutputTokens != 5 || body.Status != 200 ||
+	if body.API != "openai.chat_completions" || !isTokens(body.InputTokens, 10) || !isTokens(body.OutputTokens, 5) || body.Status != 200 ||
 		body.LatencyMS != 15 || len(body.Tools) != 1 || body.FinishReason != "tool_calls" {
 		t.Errorf("body = %+v", body)
 	}
@@ -165,7 +165,7 @@ func TestGzipResponseIsDecoded(t *testing.T) {
 	calls := ofType(readRecords(t, s, signer), TypeModelCall)
 	var body modelCallBody
 	_ = json.Unmarshal(calls[0].Body, &body)
-	if body.OutputTokens != 2 {
+	if !isTokens(body.OutputTokens, 2) {
 		t.Errorf("gzip body not parsed: %+v", body)
 	}
 }
@@ -459,5 +459,56 @@ func TestHealthRecoversWithoutNewCalls(t *testing.T) {
 	gaps := ofType(readRecords(t, s, signer), adr.TypeGap)
 	if len(gaps) != 1 {
 		t.Fatalf("gaps = %d", len(gaps))
+	}
+}
+
+// isTokens reports whether a recorded token count is present and equals want.
+func isTokens(got *int64, want int64) bool { return got != nil && *got == want }
+
+// TestTokensAreAsReported covers decision note 0020: a reply without usage
+// leaves the token fields out of the record (never 0, never an estimate), a
+// reported zero stays zero, and cached and reasoning tokens are recorded
+// beside the input and output counts, not added to them.
+func TestTokensAreAsReported(t *testing.T) {
+	s, signer := newSession(t)
+	r := New(s, Options{})
+	r.Submit(chatExchange(`{"model":"gpt-x"}`, `{"choices":[]}`)) // no usage at all
+	r.Submit(chatExchange(`{"model":"gpt-x"}`, `{"choices":[],"usage":{"prompt_tokens":0,"completion_tokens":0}}`))
+	r.Submit(chatExchange(`{"model":"gpt-x"}`, `{"choices":[],"usage":{"prompt_tokens":2006,"completion_tokens":300,"prompt_tokens_details":{"cached_tokens":1920},"completion_tokens_details":{"reasoning_tokens":192}}}`))
+	r.Close()
+	_ = s.Close("completed")
+	calls := ofType(readRecords(t, s, signer), TypeModelCall)
+	if len(calls) != 3 {
+		t.Fatalf("model calls = %d", len(calls))
+	}
+	keys := func(i int) map[string]any {
+		var m map[string]any
+		if err := json.Unmarshal(calls[i].Body, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	none := keys(0)
+	for _, k := range []string{"input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens", "reasoning_tokens"} {
+		if _, ok := none[k]; ok {
+			t.Errorf("a reply without usage recorded %q = %v", k, none[k])
+		}
+	}
+	zero := keys(1)
+	if zero["input_tokens"] != float64(0) || zero["output_tokens"] != float64(0) {
+		t.Errorf("a reported zero was not kept: %v %v", zero["input_tokens"], zero["output_tokens"])
+	}
+	if _, ok := zero["cached_input_tokens"]; ok {
+		t.Error("cached tokens recorded though the provider did not report them")
+	}
+	full := keys(2)
+	want := map[string]float64{"input_tokens": 2006, "output_tokens": 300, "cached_input_tokens": 1920, "reasoning_tokens": 192}
+	for k, v := range want {
+		if full[k] != v {
+			t.Errorf("%s = %v, want %v", k, full[k], v)
+		}
+	}
+	if _, ok := full["cache_write_tokens"]; ok {
+		t.Error("cache_write_tokens recorded for OpenAI")
 	}
 }
