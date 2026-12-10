@@ -63,9 +63,8 @@ try {
 
     $identity = "$repo/.github/workflows/release.yml@refs/tags/v$version"
     if (Get-Command cosign -ErrorAction SilentlyContinue) {
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/checksums.txt.sig" -OutFile "$sums.sig"
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/checksums.txt.pem" -OutFile "$sums.pem"
-        & cosign verify-blob --certificate "$sums.pem" --signature "$sums.sig" `
+        Invoke-WebRequest -UseBasicParsing -Uri "$base/checksums.txt.sigstore.json" -OutFile "$sums.sigstore.json"
+        & cosign verify-blob --bundle "$sums.sigstore.json" `
             --certificate-identity $identity `
             --certificate-oidc-issuer https://token.actions.githubusercontent.com $sums *> $null
         if ($LASTEXITCODE -ne 0) { Exit-Install 'cosign signature check failed; nothing was installed' }

@@ -411,7 +411,7 @@ func dirSize(dir string) int64 {
 }
 
 // processTree sums the memory (KiB) and open files of the pansophical
-// processes started by root, itself included. It reads `ps` (macOS, Linux)
+// processes started by root, itself included. It reads `ps` (macOS, Linux), `lsof` (macOS)
 // and /proc (Linux); on Windows it measures nothing and returns zeros.
 func processTree(root int) (rssKiB int64, fds int) {
 	if runtime.GOOS == "windows" {
@@ -461,7 +461,19 @@ func processTree(root int) (rssKiB int64, fds int) {
 }
 
 func openFiles(pid int) int {
-	if runtime.GOOS != "linux" {
+	switch runtime.GOOS {
+	case "linux":
+	case "darwin":
+		// macOS has no /proc: ask lsof for every pansophical process's files
+		// (fixed arguments) and count the ones that belong to pid. The count
+		// includes the working folder and the binary, which never change, so
+		// growth is still what shows. No lsof reads 0.
+		out, err := exec.Command("lsof", "-nP", "-F", "pf", "-c", "pansophical").Output() //nolint:noctx // fixed arguments in a test
+		if err != nil && len(out) == 0 {
+			return 0
+		}
+		return countLsof(string(out), pid)
+	default:
 		return 0
 	}
 	entries, err := os.ReadDir("/proc/" + strconv.Itoa(pid) + "/fd")
@@ -469,6 +481,21 @@ func openFiles(pid int) int {
 		return 0
 	}
 	return len(entries)
+}
+
+// countLsof counts the open files of pid in `lsof -F pf` output: "p<pid>"
+// starts a process and each "f<fd>" line after it is one open file.
+func countLsof(out string, pid int) int {
+	n, mine := 0, false
+	for line := range strings.SplitSeq(out, "\n") {
+		switch {
+		case strings.HasPrefix(line, "p"):
+			mine = line == "p"+strconv.Itoa(pid)
+		case strings.HasPrefix(line, "f") && mine:
+			n++
+		}
+	}
+	return n
 }
 
 func intEnv(t *testing.T, name string, def int) int {
@@ -710,6 +737,21 @@ func plateau(samples []sample) (lines, problems []string) {
 		problems = append(problems, fmt.Sprintf("open files grew over the run: at most %d early, %d at the end", ef, lf))
 	}
 	return lines, problems
+}
+
+// TestCountLsof checks the macOS open-file count on sample lsof output, so
+// the part of the soak that only runs on a Mac cannot silently read zero.
+func TestCountLsof(t *testing.T) {
+	out := "p42\nfcwd\nftxt\nf3\np43\nf4\nf5\n"
+	if got := countLsof(out, 42); got != 3 {
+		t.Errorf("countLsof(42) = %d, want 3", got)
+	}
+	if got := countLsof(out, 43); got != 2 {
+		t.Errorf("countLsof(43) = %d, want 2", got)
+	}
+	if got := countLsof("", 42); got != 0 {
+		t.Errorf("countLsof(empty) = %d, want 0", got)
+	}
 }
 
 // TestPlateauCatchesGrowth checks the check: steady memory passes; a slow
