@@ -1,5 +1,5 @@
 {
-  "format": "nocfort-adr/0.1",
+  "format": "nocfort-adr/0.1 and nocfort-adr/0.2",
   "keys": [
     {
       "file": "test-key.pub",
@@ -477,6 +477,147 @@
       "expect": "invalid",
       "problems": [
         "alg_key_mismatch"
+      ],
+      "warnings": [
+        "gap"
+      ]
+    },
+    {
+      "name": "v02-valid",
+      "description": "0.2 chain: decision, result linked to it, model step with delegation and repro members, erasure marker, end",
+      "files": [
+        "v02-valid.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "verified",
+      "problems": [],
+      "warnings": []
+    },
+    {
+      "name": "v02-link-hash-mismatch",
+      "description": "the result record's link names the decision's id with another record's hash",
+      "files": [
+        "v02-link-hash-mismatch.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "link_hash_mismatch"
+      ]
+    },
+    {
+      "name": "v02-link-unknown-id",
+      "description": "the result record's link names an id that is not in the chain",
+      "files": [
+        "v02-link-unknown-id.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "link_unresolved"
+      ]
+    },
+    {
+      "name": "v02-split-parts",
+      "description": "the 0.2 chain in two parts; the result record in part 2 links to the decision in part 1",
+      "files": [
+        "v02-split-part-1.jsonl",
+        "v02-split-part-2.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "verified",
+      "problems": [],
+      "warnings": []
+    },
+    {
+      "name": "v02-second-part-only",
+      "description": "part 2 alone: the link cannot be checked, which is a warning and not damage",
+      "files": [
+        "v02-split-part-2.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "warnings",
+      "problems": [],
+      "warnings": [
+        "missing_earlier_parts",
+        "link_unresolved"
+      ]
+    },
+    {
+      "name": "v02-mixed-versions",
+      "description": "a 0.1 record inside a 0.2 chain",
+      "files": [
+        "v02-mixed-versions.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "bad_version",
+        "seq_break"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "v02-bad-repro-class",
+      "description": "reproducibility_class outside the allowed values",
+      "files": [
+        "v02-bad-repro-class.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "invalid_record",
+        "seq_break"
+      ],
+      "warnings": [
+        "link_unresolved"
+      ]
+    },
+    {
+      "name": "v02-erasure-no-items",
+      "description": "an adr.erasure record that names nothing",
+      "files": [
+        "v02-erasure-no-items.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "invalid_record",
+        "seq_break"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "v01-with-links",
+      "description": "a 0.1 record carrying the 0.2 links member",
+      "files": [
+        "v01-with-links.jsonl"
+      ],
+      "trusted_keys": [
+        "test-key.pub"
+      ],
+      "expect": "invalid",
+      "problems": [
+        "invalid_record",
+        "seq_break"
       ],
       "warnings": [
         "gap"

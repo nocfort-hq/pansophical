@@ -8,7 +8,7 @@ NOCFort ADR (agent decision record) is an open format plus a Go library and a co
 
 | | |
 | --- | --- |
-| Specification | [SPEC.md](SPEC.md); proposed 0.2 additions: [SPEC-0.2-draft.md](SPEC-0.2-draft.md) |
+| Specification | [SPEC.md](SPEC.md); 0.2 additions (verifier reads them; writers still emit 0.1): [SPEC-0.2-draft.md](SPEC-0.2-draft.md) |
 | JSON Schema (non-normative helper) | [schema/record.schema.json](schema/record.schema.json) |
 | Conformance test vectors | [testvectors/](testvectors/README.md) |
 | Design note | [docs/decisions/0002](../docs/decisions/0002-nocfort-adr-record-format.md) |

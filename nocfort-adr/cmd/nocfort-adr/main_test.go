@@ -33,6 +33,8 @@ func TestRun(t *testing.T) {
 		{name: "verify_two_parts_clean", args: []string{"verify", "--key", v("test-key.pub"), v("part-1.jsonl"), v("part-2.jsonl")}, wantCode: exitOK, wantStdout: "VERIFIED"},
 		{name: "verify_gap_is_a_warning", args: []string{"verify", "--key", v("test-key.pub"), v("valid.jsonl")}, wantCode: exitWarnings, wantStdout: "gap:"},
 		{name: "verify_without_key_warns", args: []string{"verify", v("part-1.jsonl"), v("part-2.jsonl")}, wantCode: exitWarnings, wantStdout: "keys declared in the file (not trusted)"},
+		{name: "verify_v02_chain_clean", args: []string{"verify", "--key", v("test-key.pub"), v("v02-valid.jsonl")}, wantCode: exitOK, wantStdout: "erasures (data outside the chain was deleted"},
+		{name: "verify_v02_broken_link_warns", args: []string{"verify", "--key", v("test-key.pub"), v("v02-link-hash-mismatch.jsonl")}, wantCode: exitWarnings, wantStdout: "link_hash_mismatch"},
 		{name: "verify_edit_fails", args: []string{"verify", "--key", v("test-key.pub"), v("edited-field.jsonl")}, wantCode: exitInvalid, wantStdout: "hash_mismatch"},
 		{name: "verify_other_signer_fails", args: []string{"verify", "--key", v("test-key.pub"), v("resigned-other-key.jsonl")}, wantCode: exitInvalid, wantStdout: "unknown_key"},
 		{name: "verify_json", args: []string{"verify", "--json", "--key", v("test-key.pub"), v("deleted-record.jsonl")}, wantCode: exitInvalid, wantStdout: `"code":"seq_break"`},
