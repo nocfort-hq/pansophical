@@ -17,7 +17,7 @@ Tool versions used by the maintainers (November 2026):
 
 | Tool | Version |
 | --- | --- |
-| Go | 1.27.4 (pinned by `toolchain` in `go.mod`; Go downloads it automatically) |
+| Go | 1.27.5 (pinned by `toolchain` in `go.mod`; Go downloads it automatically) |
 | golangci-lint | 2.15.0 |
 | gitleaks | 8.30.1 |
 | pre-commit | 4.7.0 |
