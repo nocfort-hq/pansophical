@@ -176,7 +176,7 @@ func writeV02(t *testing.T, key ed25519.PrivateKey, mode linkMode, split bool) (
 	t.Helper()
 	s := vectorSigner(t, PrivateKey{Ed25519: key})
 	opts := vectorOptions()
-	opts.version = VersionV02
+	opts.FormatVersion = VersionV02
 	var b1, b2 bytes.Buffer
 	w, err := NewWriter(&b1, s, opts)
 	if err != nil {
