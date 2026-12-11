@@ -30,10 +30,12 @@ type WriterOptions struct {
 	Clock func() time.Time
 	// Rand supplies random bits for record IDs. Defaults to crypto/rand.
 	Rand io.Reader
-	// version is the format version to write. Empty means Version (0.1).
-	// Only tests set it: writers must not emit 0.2 until a released verifier
-	// accepts it.
-	version string
+	// FormatVersion is the format version to write: Version (0.1) or
+	// VersionV02 (0.2). Empty means Version for a new chain, and the chain's
+	// own version for ContinueWriter. Only 0.2 chains can carry Links,
+	// Delegation, Repro and erasure records. Verifiers released before
+	// Pansophical v0.2.0 reject 0.2 chains.
+	FormatVersion string
 }
 
 // ChainState is what a new part needs to continue a chain.
@@ -42,6 +44,8 @@ type ChainState struct {
 	NextSeq  int64
 	LastHash string
 	Part     int64 // part number of the part being written (0 for the first)
+	// Version is the chain's format version. Empty means Version (0.1).
+	Version string
 }
 
 // Event is what callers append. Envelope fields are filled in by the Writer.
@@ -96,7 +100,7 @@ func NewWriter(out io.Writer, signer Signer, opts WriterOptions) (*Writer, error
 	if !chainIDRe.MatchString(chainID) {
 		return nil, fmt.Errorf("adr: chain ID %q must be 1-64 characters from [A-Za-z0-9._:-]", chainID)
 	}
-	w.state = ChainState{ChainID: chainID, NextSeq: 0, LastHash: ZeroHash}
+	w.state = ChainState{ChainID: chainID, NextSeq: 0, LastHash: ZeroHash, Version: w.version()}
 	if _, err := w.appendLocked(Event{Type: TypeChainStart, Body: chainStartBody{Keys: w.keys()}}); err != nil {
 		return nil, err
 	}
@@ -113,7 +117,16 @@ func ContinueWriter(out io.Writer, signer Signer, state ChainState, opts WriterO
 	if !chainIDRe.MatchString(state.ChainID) || !hashRe.MatchString(state.LastHash) || state.NextSeq < 1 {
 		return nil, errors.New("adr: invalid chain state to continue from")
 	}
+	chainVer := cmpOr(state.Version, Version)
+	if !knownVersion(chainVer) {
+		return nil, fmt.Errorf("adr: chain format version %q is not one this package writes", state.Version)
+	}
+	if opts.FormatVersion != "" && opts.FormatVersion != chainVer {
+		return nil, fmt.Errorf("adr: chain is %s, cannot continue it as %s (a chain never mixes versions)", chainVer, opts.FormatVersion)
+	}
+	w.opts.FormatVersion = chainVer
 	w.state = state
+	w.state.Version = chainVer
 	w.state.Part++
 	body := chainPartBody{Part: w.state.Part, Keys: w.keys()}
 	if _, err := w.appendLocked(Event{Type: TypeChainPart, Body: body}); err != nil {
@@ -132,6 +145,9 @@ func newWriter(out io.Writer, signer Signer, opts WriterOptions) (*Writer, error
 	if opts.Producer.Name == "" || opts.Producer.Version == "" {
 		return nil, errors.New("adr: producer name and version are required")
 	}
+	if opts.FormatVersion != "" && !knownVersion(opts.FormatVersion) {
+		return nil, fmt.Errorf("adr: unknown format version %q (want %q or %q)", opts.FormatVersion, Version, VersionV02)
+	}
 	if opts.Clock == nil {
 		opts.Clock = time.Now
 	}
@@ -140,6 +156,9 @@ func newWriter(out io.Writer, signer Signer, opts WriterOptions) (*Writer, error
 	}
 	return &Writer{out: out, signer: signer, opts: opts}, nil
 }
+
+// version is the format version this writer emits.
+func (w *Writer) version() string { return cmpOr(w.opts.FormatVersion, Version) }
 
 func (w *Writer) keys() []KeyInfo {
 	return []KeyInfo{{KID: w.signer.KeyID(), Alg: w.signer.Alg(), PublicKey: w.signer.PublicKey().encode()}}
@@ -168,7 +187,8 @@ func (w *Writer) Gap(start, end time.Time, dropped int64, reason string) (Record
 }
 
 // Erasure records that data kept outside the chain was deleted. It needs a
-// 0.2 chain, so it returns an error until writers move to 0.2.
+// 0.2 chain (WriterOptions.FormatVersion = VersionV02); on 0.1 it returns an
+// error.
 func (w *Writer) Erasure(b ErasureBody) (Record, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -193,9 +213,9 @@ func (w *Writer) appendLocked(e Event) (Record, error) {
 	if w.sealed {
 		return Record{}, ErrSealed
 	}
-	ver := cmpOr(w.opts.version, Version)
+	ver := w.version()
 	if ver == Version && (len(e.Links) > 0 || len(e.Delegation) > 0 || e.Repro != nil || e.Type == TypeErasure) {
-		return Record{}, errors.New("adr: links, delegation, repro and erasure need format 0.2, which this writer does not emit yet")
+		return Record{}, errors.New("adr: links, delegation, repro and erasure need format 0.2 (set WriterOptions.FormatVersion to VersionV02)")
 	}
 	now := w.opts.Clock()
 	id, err := newUUIDv7(now, w.opts.Rand)

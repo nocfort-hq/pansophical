@@ -6,11 +6,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [0.2.0] - 2026-12-11
 
-The free verifier now reads NOCFort ADR 0.2. Recordings are still written as 0.1.
+The free verifier now reads NOCFort ADR 0.2, and the Go writer can emit it on request. Pansophical's own recordings are still written as 0.1.
 
 ### Added
 
-- `nocfort-adr verify` and the `adr` package now read NOCFort ADR 0.2 chains (decision note 0022): `links`, `delegation` and `repro` members, and the `adr.erasure` record, with test vectors for each. A link that does not resolve is a warning, never damage; erasure markers are listed, not counted as damage; a chain never mixes 0.1 and 0.2 records. Nothing writes 0.2 yet: the writer still emits 0.1 and refuses 0.2 members.
+- `nocfort-adr verify` and the `adr` package now read NOCFort ADR 0.2 chains (decision note 0022): `links`, `delegation` and `repro` members, and the `adr.erasure` record, with test vectors for each. A link that does not resolve is a warning, never damage; erasure markers are listed, not counted as damage; a chain never mixes 0.1 and 0.2 records.
+- `adr.WriterOptions.FormatVersion` chooses the format version a writer emits: `adr.Version` (0.1, the default) or `adr.VersionV02`. Only a 0.2 writer accepts `links`, `delegation`, `repro` and `Erasure`; a 0.1 writer still refuses them. `ChainState` now carries the chain's `Version`, and `ContinueWriter` keeps it, refusing a different one, so a chain never mixes versions. `pansophical` itself still records 0.1.
 - `nocfort-adr/SPEC-0.2-draft.md` (decision note 0022): the proposed 0.2 additions to the record format. The 0.1 specification is unchanged.
 
 ### Changed

@@ -13,12 +13,11 @@ import (
 	"strings"
 )
 
-// Version is the format version this package writes: 0.1. Writers do not
-// emit 0.2 until a released verifier accepts it.
+// Version is format version 0.1, the version writers emit by default.
 const Version = "nocfort-adr/0.1"
 
-// VersionV02 is format version 0.2 (SPEC-0.2-draft.md). Verifiers accept it;
-// a chain never mixes it with 0.1.
+// VersionV02 is format version 0.2 (SPEC-0.2-draft.md). Writers emit it when
+// WriterOptions.FormatVersion asks for it; a chain never mixes it with 0.1.
 const VersionV02 = "nocfort-adr/0.2"
 
 func knownVersion(v string) bool { return v == Version || v == VersionV02 }
