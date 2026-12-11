@@ -1,6 +1,6 @@
 # NOCFort ADR v0.2 (proposed additions)
 
-Status: **verifier support merged on main, not yet released; writers do not emit it**. The version string `nocfort-adr/0.2` is not accepted by any released verifier until the next release, so writers keep to 0.1 until then. This page lists what 0.2 would add to [SPEC.md](SPEC.md) (v0.1), so writers that record enforcement decisions, and other tools, can agree on field names before code is written. Everything in SPEC.md stays as written unless this page says otherwise. Design record: [decision note 0022](../docs/decisions/0022-adr-0.2-decision-result-links-reproducibility-erasure.md).
+Status: **proposed; verifiers from Pansophical v0.2.0 on read it, writers do not emit it yet**. Verifiers before v0.2.0 reject `nocfort-adr/0.2`, so writers keep to 0.1 until users have had time to upgrade. This page lists what 0.2 would add to [SPEC.md](SPEC.md) (v0.1), so writers that record enforcement decisions, and other tools, can agree on field names before code is written. Everything in SPEC.md stays as written unless this page says otherwise. Design record: [decision note 0022](../docs/decisions/0022-adr-0.2-decision-result-links-reproducibility-erasure.md).
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 

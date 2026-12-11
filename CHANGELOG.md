@@ -4,9 +4,22 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
+The free verifier now reads NOCFort ADR 0.2. Recordings are still written as 0.1.
+
 ### Added
 
-- `nocfort-adr verify` and the `adr` package now read NOCFort ADR 0.2 chains (decision note 0022): `links`, `delegation` and `repro` members, and the `adr.erasure` record, with test vectors for each. A link that does not resolve is a warning, never damage; erasure markers are listed, not counted as damage; a chain never mixes 0.1 and 0.2 records. Nothing writes 0.2 yet: the writer still emits 0.1 and refuses 0.2 members until a release with this verifier is out.
+- `nocfort-adr verify` and the `adr` package now read NOCFort ADR 0.2 chains (decision note 0022): `links`, `delegation` and `repro` members, and the `adr.erasure` record, with test vectors for each. A link that does not resolve is a warning, never damage; erasure markers are listed, not counted as damage; a chain never mixes 0.1 and 0.2 records. Nothing writes 0.2 yet: the writer still emits 0.1 and refuses 0.2 members.
+- `nocfort-adr/SPEC-0.2-draft.md` (decision note 0022): the proposed 0.2 additions to the record format. The 0.1 specification is unchanged.
+
+### Changed
+
+- CI fails a pull request that adds a proprietary licence marker, depends on or imports another `github.com/nocfort-hq/` module, or adds a Go file without the Apache-2.0 header (`scripts/check-open-only.sh`).
+
+### Security
+
+- Built with Go 1.27.5 (was 1.27.4) and `golang.org/x/net` v0.64.0 (was v0.63.0).
 
 ## [0.1.0] - 2026-12-07
 
