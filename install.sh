@@ -8,7 +8,7 @@
 # signature when cosign is installed, and copies two files into
 # ~/.local/bin. It never uses sudo and sends nothing anywhere.
 #
-#   PANSOPHICAL_VERSION       install this version, for example v0.1.0 (default: latest)
+#   PANSOPHICAL_VERSION       install this version, for example v0.2.0 (default: latest)
 #   PANSOPHICAL_INSTALL_DIR   install here (default: ~/.local/bin)
 #   PANSOPHICAL_BASE_URL      download from here instead of GitHub (tests, mirrors)
 set -eu
