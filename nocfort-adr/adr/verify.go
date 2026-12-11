@@ -49,6 +49,11 @@ const (
 	WarnMissingStart  = "missing_earlier_parts"
 	WarnTimeBackwards = "time_backwards"
 	WarnGap           = "gap"
+	// WarnLinkUnresolved: a 0.2 link names a record id not found earlier in
+	// the verified chain (it may be in an earlier part that was not given).
+	WarnLinkUnresolved = "link_unresolved"
+	// WarnLinkHashMismatch: a 0.2 link names a record whose hash differs.
+	WarnLinkHashMismatch = "link_hash_mismatch"
 	// WarnTornLine: a file ends with bytes that are not a whole record and
 	// have no "\n" (a write cut off by a crash or a full disk).
 	WarnTornLine = "torn_line"
@@ -98,6 +103,14 @@ type Gap struct {
 	Reason  string `json:"reason"`
 }
 
+// Erasure is an adr.erasure record found in the chain (0.2).
+type Erasure struct {
+	Seq    int64  `json:"seq"`
+	Method string `json:"method"`
+	Reason string `json:"reason"`
+	Count  int    `json:"count"`
+}
+
 // Report is the result of verifying a chain.
 type Report struct {
 	ChainID      string    `json:"chain_id,omitzero"`
@@ -111,6 +124,8 @@ type Report struct {
 	KeysFromFile bool      `json:"keys_from_file"`
 	Producers    []string  `json:"producers,omitzero"`
 	Gaps         []Gap     `json:"gaps,omitzero"`
+	Version      string    `json:"version,omitzero"`
+	Erasures     []Erasure `json:"erasures,omitzero"`
 	Problems     []Finding `json:"problems,omitzero"`
 	Warnings     []Finding `json:"warnings,omitzero"`
 }
@@ -188,6 +203,8 @@ type verifier struct {
 	signers   map[string]bool
 	producers map[string]bool
 	truncated bool
+	ver       string            // format version of the chain, set by its first record
+	seen      map[string]string // record id to hash, for 0.2 links
 }
 
 func newVerifier(opts VerifyOptions) *verifier {
@@ -298,9 +315,15 @@ func (v *verifier) record(file string, lineNo int, line []byte) {
 		return
 	}
 	if m, ok := tree.(map[string]any); ok {
-		if ver, ok := m["v"].(string); ok && ver != Version {
-			v.problem(at(CodeBadVersion, fmt.Sprintf("version %q is not %q", ver, Version), nil))
-			return
+		if ver, ok := m["v"].(string); ok {
+			switch {
+			case !knownVersion(ver):
+				v.problem(at(CodeBadVersion, fmt.Sprintf("version %q is not %q or %q", ver, Version, VersionV02), nil))
+				return
+			case v.ver != "" && ver != v.ver:
+				v.problem(at(CodeBadVersion, fmt.Sprintf("version %q in a chain that began as %q: a chain never mixes versions", ver, v.ver), nil))
+				return
+			}
 		}
 	}
 	if err := validateTree(tree); err != nil {
@@ -314,6 +337,10 @@ func (v *verifier) record(file string, lineNo int, line []byte) {
 	}
 	seq := rec.Seq
 	sp := &seq
+	if v.ver == "" {
+		v.ver = rec.V
+		v.rep.Version = rec.V
+	}
 	v.rep.Records++
 	v.producers[rec.Producer.Name+"/"+rec.Producer.Version] = true
 
@@ -400,7 +427,15 @@ func (v *verifier) record(file string, lineNo int, line []byte) {
 		}
 		v.prevTS = ts
 	}
+	if rec.V == VersionV02 {
+		v.checkLinks(rec, at, sp)
+	}
 	switch rec.Type {
+	case TypeErasure:
+		var e ErasureBody
+		if err := json.Unmarshal(rec.Body, &e); err == nil {
+			v.rep.Erasures = append(v.rep.Erasures, Erasure{Seq: rec.Seq, Method: e.Method, Reason: e.Reason, Count: len(e.Erased)})
+		}
 	case TypeGap:
 		var g GapBody
 		if err := json.Unmarshal(rec.Body, &g); err == nil {
@@ -421,6 +456,24 @@ func (v *verifier) record(file string, lineNo int, line []byte) {
 	v.prevSeq = rec.Seq
 	v.prevHash = rec.Hash
 	v.rep.LastSeq = rec.Seq
+}
+
+// checkLinks warns, and never fails, when a link does not resolve: the target
+// may sit in an earlier part that was not given.
+func (v *verifier) checkLinks(rec Record, at func(code, msg string, seq *int64) Finding, sp *int64) {
+	if v.seen == nil {
+		v.seen = map[string]string{}
+	}
+	for _, l := range rec.Links {
+		hash, found := v.seen[l.ID]
+		switch {
+		case !found:
+			v.warn(at(WarnLinkUnresolved, fmt.Sprintf("link %s names record %q, which is not earlier in the chain given", l.Relation, l.ID), sp))
+		case hash != l.Hash:
+			v.warn(at(WarnLinkHashMismatch, fmt.Sprintf("link %s names record %q with a hash that is not that record's", l.Relation, l.ID), sp))
+		}
+	}
+	v.seen[rec.ID] = rec.Hash
 }
 
 func (v *verifier) declareKeys(rec Record, f Finding) {

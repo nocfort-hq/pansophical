@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `nocfort-adr verify` and the `adr` package now read NOCFort ADR 0.2 chains (decision note 0022): `links`, `delegation` and `repro` members, and the `adr.erasure` record, with test vectors for each. A link that does not resolve is a warning, never damage; erasure markers are listed, not counted as damage; a chain never mixes 0.1 and 0.2 records. Nothing writes 0.2 yet: the writer still emits 0.1 and refuses 0.2 members until a release with this verifier is out.
+
 ## [0.1.0] - 2026-12-07
 
 First public release.

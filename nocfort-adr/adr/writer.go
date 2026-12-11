@@ -4,6 +4,7 @@
 package adr
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -29,6 +30,10 @@ type WriterOptions struct {
 	Clock func() time.Time
 	// Rand supplies random bits for record IDs. Defaults to crypto/rand.
 	Rand io.Reader
+	// version is the format version to write. Empty means Version (0.1).
+	// Only tests set it: writers must not emit 0.2 until a released verifier
+	// accepts it.
+	version string
 }
 
 // ChainState is what a new part needs to continue a chain.
@@ -53,6 +58,11 @@ type Event struct {
 	Blobs       []Blob
 	PII         []PIILabel
 	Correlation *Correlation
+	// Links, Delegation and Repro are 0.2 members; appending them to a 0.1
+	// chain is an error.
+	Links      []Link
+	Delegation []Delegate
+	Repro      *Repro
 	// Body is producer-defined content: any value that marshals to a JSON
 	// object. Numbers must be integers within ±(2^53-1); write fractions as
 	// strings.
@@ -157,6 +167,14 @@ func (w *Writer) Gap(start, end time.Time, dropped int64, reason string) (Record
 	}})
 }
 
+// Erasure records that data kept outside the chain was deleted. It needs a
+// 0.2 chain, so it returns an error until writers move to 0.2.
+func (w *Writer) Erasure(b ErasureBody) (Record, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.appendLocked(Event{Type: TypeErasure, Body: b})
+}
+
 // Seal writes the adr.chain.end record. No records can follow it.
 func (w *Writer) Seal(reason string) (Record, error) {
 	w.mu.Lock()
@@ -175,13 +193,17 @@ func (w *Writer) appendLocked(e Event) (Record, error) {
 	if w.sealed {
 		return Record{}, ErrSealed
 	}
+	ver := cmpOr(w.opts.version, Version)
+	if ver == Version && (len(e.Links) > 0 || len(e.Delegation) > 0 || e.Repro != nil || e.Type == TypeErasure) {
+		return Record{}, errors.New("adr: links, delegation, repro and erasure need format 0.2, which this writer does not emit yet")
+	}
 	now := w.opts.Clock()
 	id, err := newUUIDv7(now, w.opts.Rand)
 	if err != nil {
 		return Record{}, err
 	}
 	rec := Record{
-		V:           Version,
+		V:           ver,
 		ID:          id,
 		ChainID:     w.state.ChainID,
 		Seq:         w.state.NextSeq,
@@ -197,6 +219,9 @@ func (w *Writer) appendLocked(e Event) (Record, error) {
 		Blobs:       e.Blobs,
 		PII:         e.PII,
 		Correlation: e.Correlation,
+		Links:       e.Links,
+		Delegation:  e.Delegation,
+		Repro:       e.Repro,
 		PrevHash:    w.state.LastHash,
 		Alg:         w.signer.Alg(),
 		KID:         w.signer.KeyID(),
@@ -260,3 +285,5 @@ func (w *Writer) appendLocked(e Event) (Record, error) {
 func formatTS(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000000000Z")
 }
+
+func cmpOr(a, b string) string { return cmp.Or(a, b) }

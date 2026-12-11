@@ -181,6 +181,12 @@ func printReport(w io.Writer, r *adr.Report, haveKeys bool) error {
 	}
 	fmt.Fprintf(&b, "signed by: %s, %s\n", orNone(strings.Join(r.Signers, ", ")), source)
 	fmt.Fprintf(&b, "producer: %s\n", orNone(strings.Join(r.Producers, ", ")))
+	if len(r.Erasures) > 0 {
+		b.WriteString("erasures (data outside the chain was deleted; the chain is unaffected):\n")
+		for _, e := range r.Erasures {
+			fmt.Fprintf(&b, "  seq %d: %d item(s), %s, %s\n", e.Seq, e.Count, e.Method, e.Reason)
+		}
+	}
 	if len(r.Problems) > 0 {
 		b.WriteString("problems:\n")
 		for _, f := range r.Problems {
