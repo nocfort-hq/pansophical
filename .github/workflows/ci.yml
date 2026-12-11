@@ -27,6 +27,8 @@ jobs:
         run: go mod tidy -diff
       - name: Lint workflows
         run: go tool actionlint
+      - name: Open-source only guard
+        run: scripts/check-open-only.sh
       - name: golangci-lint
         run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run
 
