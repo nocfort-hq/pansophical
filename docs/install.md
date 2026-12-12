@@ -20,7 +20,7 @@ The script finds your OS and chip, downloads the archive and `checksums.txt`, an
 
 | Variable | What it does |
 | --- | --- |
-| `PANSOPHICAL_VERSION` | Install this version, for example `v0.2.0` |
+| `PANSOPHICAL_VERSION` | Install this version, for example `v0.3.0` |
 | `PANSOPHICAL_INSTALL_DIR` | Install here instead |
 | `PANSOPHICAL_BASE_URL` | Download from this address instead of GitHub (a mirror, or a test) |
 
@@ -32,14 +32,14 @@ Read the script first if you like: it is short on purpose.
 | --- | --- |
 | Homebrew (macOS, Linux) | `brew install nocfort-hq/tap/pansophical` |
 | Scoop (Windows) | `scoop bucket add nocfort https://github.com/nocfort-hq/scoop-bucket` then `scoop install pansophical` |
-| Container | `docker run --rm ghcr.io/nocfort-hq/pansophical:0.2.0 version` |
+| Container | `docker run --rm ghcr.io/nocfort-hq/pansophical:0.3.0 version` |
 | Go | `go install github.com/nocfort-hq/pansophical/cmd/pansophical@latest` |
 
 The container is a distroless, non-root image for amd64 and arm64, signed with cosign. It records to `/recordings` (mount a volume there) and is the image to use for sidecars ([Run as a sidecar](sidecar.md)). To check its signature:
 
 ```sh
-cosign verify ghcr.io/nocfort-hq/pansophical:0.2.0 \
-  --certificate-identity "https://github.com/nocfort-hq/pansophical/.github/workflows/release.yml@refs/tags/v0.2.0" \
+cosign verify ghcr.io/nocfort-hq/pansophical:0.3.0 \
+  --certificate-identity "https://github.com/nocfort-hq/pansophical/.github/workflows/release.yml@refs/tags/v0.3.0" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -68,12 +68,12 @@ sha256sum --ignore-missing -c checksums.txt
 # 2. The checksum file was signed by the release workflow for this tag
 cosign verify-blob \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity "https://github.com/nocfort-hq/pansophical/.github/workflows/release.yml@refs/tags/v0.2.0" \
+  --certificate-identity "https://github.com/nocfort-hq/pansophical/.github/workflows/release.yml@refs/tags/v0.3.0" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 
 # 3. The archive was built by this repository's workflow (build provenance)
-gh attestation verify pansophical_0.2.0_linux_amd64.tar.gz --repo nocfort-hq/pansophical
+gh attestation verify pansophical_0.3.0_linux_amd64.tar.gz --repo nocfort-hq/pansophical
 ```
 
 ## Upgrade and uninstall

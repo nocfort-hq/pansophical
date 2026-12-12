@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+Optional redaction of personal data in recordings: built-in kinds, your own patterns and fields, and a hook for a local detector model. Nothing changes unless you turn it on.
+
 ### Added
 
 - Optional masking of personal data in recorded content: `--redact-pii email,card,iban,ssn,phone,ip` (or `all`) and `--redact-config FILE` with your own regular expressions and JSON field names, on `record`, `proxy` and `mcp`. Off by default; applied before records are hashed, signed and encrypted. `--redact-model URL` lets a local detector service (for example GLiNER-PII, example script in `docs/examples/`) find personal data in free text; it must be on this machine, fails closed, and the start record names the model. [Redaction](docs/redaction.md).
