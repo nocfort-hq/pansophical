@@ -167,6 +167,13 @@ func runBench(t *testing.T, calls int, slow bool) benchRun {
 	t.Setenv("PANSOPHICAL_BENCH_OUT", home)
 
 	var agentDone atomic.Bool
+	if !slow {
+		// The benchmark sends calls far faster than a real agent does. Give the
+		// recorder a queue that holds every copy, so that on a normal disk a
+		// dropped copy means a real fault, not a flood (checked below).
+		testHooks.queueSize = 4 * calls
+		t.Cleanup(func() { testHooks.queueSize = 0 })
+	}
 	if slow {
 		disk := useTestDisk(t)
 		disk.delay.Store(int64(200 * time.Millisecond))
@@ -247,6 +254,9 @@ func TestOverheadBudget(t *testing.T) {
 			}
 			if peakMB > memLimitMB {
 				t.Errorf("peak memory %.1f MiB, budget %.0f MiB", peakMB, memLimitMB)
+			}
+			if !tc.slow && strings.Contains(r.stderr, "could not be recorded") {
+				t.Errorf("a normal disk lost copies; every call should be recorded:\n%s", r.stderr)
 			}
 			if tc.slow && !strings.Contains(r.stderr, "could not be recorded") {
 				t.Errorf("the queue never filled on the slow disk:\n%s", r.stderr)

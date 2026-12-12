@@ -6,7 +6,8 @@
 # 1,000 non-streamed and 1,000 streamed calls, directly and through
 # `record`'s model proxy, on a normal disk and on a slow disk with the
 # recorder's queue full. It fails above the plan's target of 5 ms p99 added
-# latency or 256 MiB peak memory. Put the printed numbers in the release
+# latency or 256 MiB peak memory, and when the normal disk loses any copy (its
+# queue is sized to hold every copy of the run, so a loss means a real fault). Put the printed numbers in the release
 # notes.
 #
 # Usage: scripts/bench.sh            (close other apps first)
