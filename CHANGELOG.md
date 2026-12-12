@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- `nocfort-adr version` now says which formats it reads (`nocfort-adr 0.2.0 (reads formats nocfort-adr/0.1 and nocfort-adr/0.2)`); it said only `format nocfort-adr/0.1`, which read as if 0.2 chains were refused.
+- The overhead benchmark (`scripts/bench.sh`, the `overhead` CI job) now fails if the normal-disk run loses any copy. Its queue is sized to hold every copy of the run, because the benchmark sends calls far faster than a real agent; the slow-disk run still checks that a full queue drops copies and counts them.
+
 ## [0.2.0] - 2026-12-11
 
 The free verifier now reads NOCFort ADR 0.2, and the Go writer can emit it on request. Pansophical's own recordings are still written as 0.1.

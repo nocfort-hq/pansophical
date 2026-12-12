@@ -24,7 +24,7 @@ func TestRun(t *testing.T) {
 	}{
 		{name: "no_args_prints_usage", wantCode: exitUsage, wantStderr: "usage:"},
 		{name: "unknown_command", args: []string{"sign"}, wantCode: exitUsage, wantStderr: `unknown command "sign"`},
-		{name: "version", args: []string{"version"}, wantCode: exitOK, wantStdout: "nocfort-adr dev (format nocfort-adr/0.1)"},
+		{name: "version", args: []string{"version"}, wantCode: exitOK, wantStdout: "nocfort-adr dev (reads formats nocfort-adr/0.1 and nocfort-adr/0.2)"},
 		{name: "help", args: []string{"--help"}, wantCode: exitOK, wantStdout: "usage:"},
 		{name: "verify_without_files", args: []string{"verify"}, wantCode: exitUsage, wantStderr: "give at least one file"},
 		{name: "verify_bad_flag", args: []string{"verify", "--nope", "x"}, wantCode: exitUsage},
