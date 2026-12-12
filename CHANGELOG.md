@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Optional masking of personal data in recorded content: `--redact-pii email,card,iban,ssn,phone,ip` (or `all`) and `--redact-config FILE` with your own regular expressions and JSON field names, on `record`, `proxy` and `mcp`. Off by default; applied before records are hashed, signed and encrypted. [Redaction](docs/redaction.md).
+- Conformance: a multi-tenant SaaS fixture (decision note 0023). Eighteen conversations for two tenants run at once; the test checks that each tool call is recorded for the user the app named, that a cross-tenant attempt and a call made for nobody can be found from the recording, that an approver header is kept, and that secrets and, with `--redact-pii card`, card numbers stay out. The scripted model can now answer one script per conversation (`scripted.Keyed`).
 
 ### Changed
 

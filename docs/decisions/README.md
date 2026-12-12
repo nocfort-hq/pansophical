@@ -28,6 +28,7 @@ These are called decision notes, not ADRs, because in this project "ADR" means t
 | [0020](0020-token-honesty.md) | Token counts as reported, cached and reasoning tokens kept apart, OpenTelemetry conventions version | Accepted |
 | [0021](0021-pre-release-checks-from-the-competitor-review.md) | Pre-release checks from the competitor review: client-stops test, redaction leak fuzz, OpenTelemetry checks, two docs pages, maintenance promise | Accepted |
 | [0022](0022-adr-0.2-decision-result-links-reproducibility-erasure.md) | NOCFort ADR 0.2 proposal: decision and result links, delegation, reproducibility fields, erasure marker | Proposed |
+| [0023](0023-multi-tenant-saas-conformance-fixture.md) | Multi-tenant SaaS conformance fixture: per-tenant attribution, cross-tenant and unattributed calls, approvals, secrets and card redaction | Accepted |
 
 ## Template
 

@@ -45,8 +45,9 @@ var Standard = []Step{
 // the last step get the last step again, or start over when the model was
 // made with NewCycling.
 type Model struct {
-	steps []Step
-	cycle bool
+	steps  []Step
+	cycle  bool
+	prefix string // put in front of call ids, so several models never share one
 
 	mu       sync.Mutex
 	requests int
@@ -100,7 +101,7 @@ func (m *Model) next() (Step, []string) {
 	ids := make([]string, len(st.Calls))
 	for j := range ids {
 		m.callSeq++
-		ids[j] = fmt.Sprintf("call_%04d", m.callSeq)
+		ids[j] = fmt.Sprintf("call_%s%04d", m.prefix, m.callSeq)
 	}
 	return st, ids
 }
@@ -326,4 +327,44 @@ func FailFirst(h http.Handler, n int, status int) (http.Handler, func() int) {
 		}
 		h.ServeHTTP(w, r)
 	}), func() int { mu.Lock(); defer mu.Unlock(); return failed }
+}
+
+// Keyed serves one script per conversation, chosen by a request header, for
+// fixtures that run many conversations at once (a multi-tenant app). Each
+// conversation gets its own call ids, as a real provider's are unique.
+type Keyed struct {
+	header string
+	models map[string]*Model
+}
+
+// NewKeyed returns a Keyed that reads the conversation from header.
+func NewKeyed(header string, scripts map[string][]Step) *Keyed {
+	k := &Keyed{header: header, models: map[string]*Model{}}
+	for name, steps := range scripts {
+		k.models[name] = &Model{steps: steps, prefix: name + "_"}
+	}
+	return k
+}
+
+// Requests is how many model requests were served, over all conversations.
+func (k *Keyed) Requests() int {
+	n := 0
+	for _, m := range k.models {
+		n += m.Requests()
+	}
+	return n
+}
+
+// Conversation returns the model that serves one conversation, or nil.
+func (k *Keyed) Conversation(name string) *Model { return k.models[name] }
+
+// ServeHTTP hands the request to its conversation's script. A request
+// naming no known conversation is answered 404, so a lost header fails loudly.
+func (k *Keyed) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	m := k.models[r.Header.Get(k.header)]
+	if m == nil {
+		http.Error(w, "unknown conversation", http.StatusNotFound)
+		return
+	}
+	m.ServeHTTP(w, r)
 }
