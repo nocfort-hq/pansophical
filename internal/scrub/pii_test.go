@@ -12,7 +12,7 @@ import (
 
 func rules(t *testing.T, cfg Config, kinds ...string) *Rules {
 	t.Helper()
-	r, err := Compile(cfg, kinds)
+	r, err := Compile(cfg, kinds, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +127,11 @@ func TestCompileErrors(t *testing.T) {
 		"blank field":  {Config{Fields: []string{" "}}, nil, "field name"},
 		"long field":   {Config{Fields: []string{strings.Repeat("a", 201)}}, nil, "field name"},
 	} {
-		if _, err := Compile(tc.cfg, tc.kinds); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := Compile(tc.cfg, tc.kinds, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want an error containing %q", name, err, tc.want)
 		}
 	}
-	if r, err := Compile(Config{}, []string{"", " "}); r != nil || err != nil {
+	if r, err := Compile(Config{}, []string{"", " "}, nil); r != nil || err != nil {
 		t.Errorf("nothing asked for: got %v, %v", r, err)
 	}
 }
@@ -161,7 +161,7 @@ func TestLoadConfig(t *testing.T) {
 }
 
 func BenchmarkContentAllKinds(b *testing.B) {
-	r, _ := Compile(Config{}, []string{"all"})
+	r, _ := Compile(Config{}, []string{"all"}, nil)
 	body := []byte(strings.Repeat(`{"role":"user","content":"Summarise the quarterly numbers for the board, thanks."}`, 400))
 	b.SetBytes(int64(len(body)))
 	for i := 0; i < b.N; i++ {

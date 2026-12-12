@@ -252,6 +252,7 @@ func runProxy(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			"identity_headers": idHeaders,
 			"os":               runtime.GOOS + "/" + runtime.GOARCH,
 			"encryption":       encryptionInfo(sess.Session),
+			"redaction":        scrub.Describe(),
 			"require_record":   f.requireRecord,
 		},
 	})

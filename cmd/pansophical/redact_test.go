@@ -5,6 +5,8 @@ package main
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,5 +58,36 @@ func TestRedactFlagsErrors(t *testing.T) {
 	}
 	if err := (redactFlags{config: filepath.Join(t.TempDir(), "nope.yaml")}).apply(&stderr); err == nil || !strings.Contains(err.Error(), "--redact-config") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRedactModelFlag(t *testing.T) {
+	t.Cleanup(func() { scrub.SetRules(nil) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/info" {
+			_, _ = w.Write([]byte(`{"name":"fake","version":"1","sha256":"abc"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"entities":[{"start":0,"end":4,"label":"person"}]}`))
+	}))
+	defer srv.Close()
+	var stderr bytes.Buffer
+	if err := (redactFlags{model: srv.URL, modelID: "abc"}).apply(&stderr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr.String(), "model fake 1 sha256:abc") {
+		t.Fatalf("the start-up line should name the model, got %q", stderr.String())
+	}
+	if got := string(scrub.Content([]byte("Jane wrote"))); got != "[REDACTED:person] wrote" {
+		t.Fatalf("got %q", got)
+	}
+	if !strings.Contains(scrub.Describe(), "fake") {
+		t.Fatalf("Describe: %q", scrub.Describe())
+	}
+	if err := (redactFlags{model: srv.URL, modelID: "other"}).apply(&stderr); err == nil {
+		t.Fatal("a wrong --redact-model-sha256 must stop start-up")
+	}
+	if err := (redactFlags{model: "http://10.0.0.5:9"}).apply(&stderr); err == nil || !strings.Contains(err.Error(), "--redact-model") {
+		t.Fatalf("a remote detector must be refused without --redact-model-remote, got %v", err)
 	}
 }
