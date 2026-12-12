@@ -27,6 +27,8 @@ jobs:
         run: go mod tidy -diff
       - name: Lint workflows
         run: go tool actionlint
+      - name: Open-source only guard
+        run: scripts/check-open-only.sh
       - name: golangci-lint
         run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run
 
@@ -45,6 +47,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Cache Maven packages (Java conformance fixture)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conformance/fixtures/java/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ runner.arch }}-
+      - name: Fetch Maven packages (retries when Maven Central rate-limits)
+        shell: bash
+        run: scripts/maven-fetch.sh
       - name: Build
         run: go build ./...
       - name: Test (race detector)
@@ -166,6 +177,15 @@ jobs:
       - name: Node fixture (pinned by package-lock.json)
         working-directory: conformance/fixtures/node
         run: npm ci --ignore-scripts
+      - name: Cache Maven packages (Java conformance fixture)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conformance/fixtures/java/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ runner.arch }}-
+      - name: Fetch Maven packages (retries when Maven Central rate-limits)
+        shell: bash
+        run: scripts/maven-fetch.sh
       - name: Conformance
         env:
           CONFORMANCE_REQUIRE: "1"

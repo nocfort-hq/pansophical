@@ -39,6 +39,7 @@ const parentSessionEnv = "PANSOPHICAL_PARENT_SESSION"
 type mcpFlags struct {
 	out, key, httpURL, listen string
 	encrypt                   encryptFlags
+	redact                    redactFlags
 	requireRecord             bool
 	requireDurable            bool
 	queueSize                 int
@@ -56,6 +57,7 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&f.httpURL, "http", "", "URL of a Streamable HTTP MCP server to proxy (instead of a stdio command)")
 	fs.StringVar(&f.listen, "listen", "127.0.0.1:0", "local address for the HTTP proxy (loopback only)")
 	f.encrypt.register(fs)
+	f.redact.register(fs)
 	fs.BoolVar(&f.requireRecord, "require-record", false, requireRecordHelp)
 	fs.IntVar(&f.queueSize, "queue-size", 1024, "messages that can wait to be written before copies are dropped and counted as a gap")
 	fs.BoolVar(&f.requireDurable, "require-durable-out", false, requireDurableHelp)
@@ -85,7 +87,7 @@ func mcpCommand(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	sess, err := openRecording(sessionFlags{
-		out: f.out, key: f.key, encrypt: f.encrypt,
+		out: f.out, key: f.key, encrypt: f.encrypt, redact: f.redact,
 		requireDurable: f.requireDurable, durableCheck: upstream != nil,
 	}, stderr)
 	if err != nil {
@@ -119,7 +121,7 @@ func checkLoopback(addr string) error {
 }
 
 func mcpStart(sess *session.Session, mode string, extra map[string]any) error {
-	body := map[string]any{"mode": mode, "os": runtime.GOOS + "/" + runtime.GOARCH, "encryption": encryptionInfo(sess)}
+	body := map[string]any{"mode": mode, "os": runtime.GOOS + "/" + runtime.GOARCH, "encryption": encryptionInfo(sess), "redaction": scrub.Describe()}
 	if p := os.Getenv(parentSessionEnv); p != "" {
 		body["parent_session"] = truncateID(scrub.String(p))
 	}

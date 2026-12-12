@@ -8,7 +8,7 @@ NOCFort ADR (agent decision record) is an open format plus a Go library and a co
 
 | | |
 | --- | --- |
-| Specification | [SPEC.md](SPEC.md) |
+| Specification | [SPEC.md](SPEC.md); 0.2 additions (verifier reads them; the writer emits them when `FormatVersion` asks for 0.2): [SPEC-0.2-draft.md](SPEC-0.2-draft.md) |
 | JSON Schema (non-normative helper) | [schema/record.schema.json](schema/record.schema.json) |
 | Conformance test vectors | [testvectors/](testvectors/README.md) |
 | Design note | [docs/decisions/0002](../docs/decisions/0002-nocfort-adr-record-format.md) |
@@ -56,6 +56,8 @@ _, err = w.Append(adr.Event{
 next, err := adr.ContinueWriter(f2, signer, w.State(), opts) // start a new part (rotation)
 _, err = next.Seal(adr.EndCompleted)                         // end the chain
 ```
+
+The writer emits format 0.1 by default. To write 0.2, with `links`, `delegation`, `repro` and `adr.erasure` records, set `FormatVersion: adr.VersionV02` in `WriterOptions`. Only verifiers from Pansophical v0.2.0 on read 0.2 chains. A continued part keeps its chain's version.
 
 Rules the writer enforces, so it never writes a record the verifier would reject:
 

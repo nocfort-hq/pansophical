@@ -13,8 +13,14 @@ import (
 	"strings"
 )
 
-// Version is the format version written to, and accepted from, the "v" field.
+// Version is format version 0.1, the version writers emit by default.
 const Version = "nocfort-adr/0.1"
+
+// VersionV02 is format version 0.2 (SPEC-0.2-draft.md). Writers emit it when
+// WriterOptions.FormatVersion asks for it; a chain never mixes it with 0.1.
+const VersionV02 = "nocfort-adr/0.2"
+
+func knownVersion(v string) bool { return v == Version || v == VersionV02 }
 
 // Signature algorithms (SPEC section 4).
 const (
@@ -34,6 +40,9 @@ const (
 	TypeChainPart  = "adr.chain.part"
 	TypeChainEnd   = "adr.chain.end"
 	TypeGap        = "adr.gap"
+	// TypeErasure is reserved from 0.2: it records that data kept outside
+	// the chain was deleted.
+	TypeErasure = "adr.erasure"
 )
 
 // End reasons for TypeChainEnd.
@@ -67,6 +76,9 @@ type Record struct {
 	Blobs       []Blob         `json:"blobs,omitzero"`
 	PII         []PIILabel     `json:"pii,omitzero"`
 	Correlation *Correlation   `json:"correlation,omitzero"`
+	Links       []Link         `json:"links,omitzero"`      // 0.2 only
+	Delegation  []Delegate     `json:"delegation,omitzero"` // 0.2 only
+	Repro       *Repro         `json:"repro,omitzero"`      // 0.2 only
 	Body        jsontext.Value `json:"body,omitzero"`
 
 	PrevHash string `json:"prev_hash"`
@@ -182,4 +194,78 @@ type GapBody struct {
 	End     string `json:"end"`
 	Dropped int64  `json:"dropped"`
 	Reason  string `json:"reason"`
+}
+
+// Link relations (0.2).
+const (
+	RelResultOf   = "result_of"
+	RelFollows    = "follows"
+	RelSupersedes = "supersedes"
+)
+
+// Link ties a record to another record in the same chain (0.2).
+type Link struct {
+	Relation string `json:"relation"`
+	ID       string `json:"id"`
+	Hash     string `json:"hash"`
+}
+
+// Delegate is one step in the chain of authority, from the original
+// principal to the acting agent (0.2).
+type Delegate struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Verified bool   `json:"verified"`
+}
+
+// Repro says how far a step can be replayed (0.2).
+type Repro struct {
+	Class                  string       `json:"reproducibility_class,omitzero"`
+	EngineBuildDigest      string       `json:"engine_build_digest,omitzero"`
+	PolicyDigest           string       `json:"policy_digest,omitzero"`
+	TokenizerDigest        string       `json:"tokenizer_digest,omitzero"`
+	ChatTemplateDigest     string       `json:"chat_template_digest,omitzero"`
+	EnvironmentAttestation *Attestation `json:"environment_attestation,omitzero"`
+	Model                  *ReproModel  `json:"model,omitzero"`
+}
+
+// Attestation names an environment attestation by type and digest.
+type Attestation struct {
+	Type   string `json:"type"`
+	Digest string `json:"digest"`
+}
+
+// ReproModel describes a model call (values are strings or integers).
+type ReproModel struct {
+	ID          string         `json:"id"`
+	Params      map[string]any `json:"params,omitzero"`
+	RequestHash string         `json:"request_hash,omitzero"`
+	BodyHash    string         `json:"body_hash,omitzero"`
+}
+
+// Reproducibility classes.
+const (
+	ReproExact         = "exact"
+	ReproReconstructed = "reconstructable"
+	ReproNone          = "none"
+)
+
+// Erasure methods.
+const (
+	ErasureDeleted      = "deleted"
+	ErasureKeyDestroyed = "key_destroyed"
+)
+
+// ErasedItem names deleted bytes by hash.
+type ErasedItem struct {
+	Hash string `json:"hash"`
+	Role string `json:"role"`
+}
+
+// ErasureBody is the body of an adr.erasure record (0.2).
+type ErasureBody struct {
+	Erased     []ErasedItem `json:"erased"`
+	Method     string       `json:"method"`
+	Reason     string       `json:"reason"`
+	RequestRef string       `json:"request_ref,omitzero"`
 }

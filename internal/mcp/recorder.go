@@ -403,7 +403,7 @@ func (r *Recorder) blobs(req, resp []byte) ([]adr.Blob, error) {
 		if len(x.b) == 0 {
 			continue
 		}
-		b, err := r.store.PutBlob(x.role, "application/json", scrub.Bytes(x.b))
+		b, err := r.store.PutBlob(x.role, "application/json", scrub.Content(x.b))
 		if err != nil {
 			return nil, err //nolint:wrapcheck // session errors are prefixed
 		}
