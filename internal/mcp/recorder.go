@@ -426,7 +426,7 @@ func (r *Recorder) writeRequest(dir, id string, p *pending, w *wire, respRaw []b
 		body["latency_ms"] = max(respAt.Sub(p.at).Milliseconds(), 0)
 		if w.Error != nil {
 			body["error_code"] = w.Error.Code
-			body["error_message"] = clean(w.Error.Message, 1024)
+			body["error_message"] = cleanContent(w.Error.Message, 1024)
 		}
 	}
 	typ := TypeRequest
@@ -699,8 +699,17 @@ func setStr(body map[string]any, k, v string) {
 	}
 }
 
+// cleanContent is clean plus the optional PII and custom rules, for free
+// text that comes from the server or a tool.
+func cleanContent(s string, n int) string {
+	return trim(strings.ToValidUTF8(scrub.ContentString(s), "�"), n)
+}
+
 func clean(s string, n int) string {
-	s = strings.ToValidUTF8(scrub.String(s), "�")
+	return trim(strings.ToValidUTF8(scrub.String(s), "�"), n)
+}
+
+func trim(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}

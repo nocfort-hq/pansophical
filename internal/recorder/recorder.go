@@ -569,7 +569,7 @@ func (r *Recorder) toolRequested(call adr.Record, tc providers.ToolCall, onBehal
 	if tc.ID != "" {
 		r.toolNames[tc.ID] = tc.Name
 	}
-	args := clean(tc.Arguments)
+	args := cleanContent(tc.Arguments)
 	_, err := r.store.Append(adr.Event{
 		Type:       TypeToolRequested,
 		Actor:      r.actor(),
@@ -707,6 +707,12 @@ func truncate(s string, n int) string {
 // clean scrubs secrets and makes s valid UTF-8 for a record.
 func clean(s string) string {
 	return strings.ToValidUTF8(scrub.String(s), "\uFFFD")
+}
+
+// cleanContent is clean plus the optional PII and custom rules. Use it for
+// free text that comes from the agent or a tool (arguments, messages).
+func cleanContent(s string) string {
+	return strings.ToValidUTF8(scrub.ContentString(s), "\uFFFD")
 }
 
 func cleanHeaders(h http.Header) map[string]string {

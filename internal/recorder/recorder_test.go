@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nocfort-hq/pansophical/internal/proxy"
+	"github.com/nocfort-hq/pansophical/internal/scrub"
 	"github.com/nocfort-hq/pansophical/internal/session"
 	"github.com/nocfort-hq/pansophical/nocfort-adr/adr"
 )
@@ -510,5 +512,47 @@ func TestTokensAreAsReported(t *testing.T) {
 	}
 	if _, ok := full["cache_write_tokens"]; ok {
 		t.Error("cache_write_tokens recorded for OpenAI")
+	}
+}
+
+func TestToolArgumentsAreRedacted(t *testing.T) {
+	rules, err := scrub.Compile(scrub.Config{
+		Patterns: []scrub.NamedPattern{{Name: "mrn", Regex: `MRN-\d{6}`}},
+		Fields:   []string{"note"},
+	}, []string{"all"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scrub.SetRules(rules)
+	t.Cleanup(func() { scrub.SetRules(nil) })
+
+	s, signer := newSession(t)
+	r := New(s, Options{Actor: adr.Actor{Type: "agent", ID: "agent.py", Verified: true}})
+	args := `{"to":"ana@example.com","card":"4111 1111 1111 1111","mrn":"MRN-123456","note":"secret text","ip":"203.0.113.9"}`
+	r.Submit(chatExchange(
+		`{"model":"gpt-x","messages":[{"role":"user","content":"go"}]}`,
+		`{"model":"gpt-x","choices":[{"index":0,"finish_reason":"tool_calls","message":{"tool_calls":[{"id":"call_1","function":{"name":"send","arguments":`+strconv.Quote(args)+`}}]}}]}`))
+	r.Close()
+	if err := s.Close("completed"); err != nil {
+		t.Fatal(err)
+	}
+	req := ofType(readRecords(t, s, signer), TypeToolRequested)
+	if len(req) != 1 {
+		t.Fatalf("tool_requested = %d", len(req))
+	}
+	got := string(req[0].Body)
+	for _, leak := range []string{"ana@example.com", "4111", "MRN-123456", "secret text", "203.0.113.9"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("arguments leak %q: %s", leak, got)
+		}
+	}
+	for _, want := range []string{"[REDACTED:email]", "[REDACTED:credit_card]", "[REDACTED:mrn]", "[REDACTED:ip_address]"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q: %s", want, got)
+		}
+	}
+	// The hash still covers the raw arguments.
+	if req[0].Action.ArgsRawHash != hashOf([]byte(args)) {
+		t.Error("args hash changed")
 	}
 }
