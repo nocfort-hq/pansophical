@@ -43,7 +43,7 @@ spec:
         - name: OPENAI_BASE_URL
           value: http://127.0.0.1:7080
     - name: pansophical
-      image: ghcr.io/nocfort-hq/pansophical:0.2.0   # published from v0.2.0
+      image: ghcr.io/nocfort-hq/pansophical:0.3.0   # published from v0.3.0
       args: ["proxy", "--upstream", "https://api.openai.com/v1", "--out", "/recordings", "--rotate", "1h",
              "--key", "/keys/signing.key", "--encrypt-to", "/keys/recording.pub"]
       volumeMounts:
@@ -103,7 +103,7 @@ With the `awsvpc` network mode, containers in a task share `127.0.0.1`.
 ```json
 {
   "name": "pansophical",
-  "image": "ghcr.io/nocfort-hq/pansophical:0.2.0",
+  "image": "ghcr.io/nocfort-hq/pansophical:0.3.0",
   "command": ["proxy", "--upstream", "https://api.openai.com/v1", "--out", "/recordings", "--rotate", "1h",
               "--key", "/keys/signing.key", "--encrypt-to", "/keys/recording.pub"],
   "essential": false,
@@ -129,7 +129,7 @@ services:
       OPENAI_BASE_URL: http://pansophical:7080
     depends_on: [pansophical]
   pansophical:
-    image: ghcr.io/nocfort-hq/pansophical:0.2.0
+    image: ghcr.io/nocfort-hq/pansophical:0.3.0
     command: ["proxy", "--upstream", "https://api.openai.com/v1", "--listen", "0.0.0.0:7080", "--out", "/recordings", "--rotate", "1h",
               "--key", "/keys/signing.key", "--encrypt-to", "/keys/recording.pub"]
     volumes: ["./recordings:/recordings", "./keys:/keys:ro"]
