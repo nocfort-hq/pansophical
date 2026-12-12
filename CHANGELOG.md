@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- `nocfort-adr version` names the format versions it reads, `(reads nocfort-adr/0.1 and nocfort-adr/0.2)`, instead of `(format nocfort-adr/0.1)`, which read as if 0.2 were not supported.
+
 ## [0.2.0] - 2026-12-11
 
 The free verifier now reads NOCFort ADR 0.2, and the Go writer can emit it on request. Pansophical's own recordings are still written as 0.1.

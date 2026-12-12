@@ -59,7 +59,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "verify":
 		return verify(args[1:], stdout, stderr)
 	case "version", "--version":
-		if _, err := fmt.Fprintf(stdout, "nocfort-adr %s (format %s)\n", version, adr.Version); err != nil {
+		// The tool writes no records, so it names the format versions it reads.
+		if _, err := fmt.Fprintf(stdout, "nocfort-adr %s (reads %s and %s)\n", version, adr.Version, adr.VersionV02); err != nil {
 			return exitUsage
 		}
 		return exitOK
