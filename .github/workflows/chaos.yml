@@ -96,13 +96,21 @@ jobs:
 
           # The next start seals the session the dead container left.
           run_proxy pans2
+          # Read the logs into a variable before matching. With pipefail,
+          # `docker logs | grep -q` fails with exit 141 (SIGPIPE) whenever grep
+          # stops at its first match while docker is still writing.
           for _ in $(seq 1 30); do
-            docker logs pans2 2>&1 | grep -q "ended unexpectedly" && break
+            logs="$(docker logs pans2 2>&1)"
+            case "$logs" in *"ended unexpectedly"*) break ;; esac
             sleep 1
           done
           docker stop -t 30 pans2
-          docker logs pans2
-          docker logs pans2 2>&1 | grep -q "ended unexpectedly"
+          logs="$(docker logs pans2 2>&1)"
+          printf '%s\n' "$logs"
+          case "$logs" in
+            *"ended unexpectedly"*) ;;
+            *) echo "the restarted container did not report the session it sealed" >&2; exit 1 ;;
+          esac
 
           keys="$rec/home/keys"
           pansophical="${RUNNER_TEMP}/pansophical-host"
