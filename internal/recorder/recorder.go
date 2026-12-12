@@ -410,14 +410,14 @@ func (r *Recorder) handle(ex *proxy.Exchange) error {
 
 	var blobs []adr.Blob
 	if len(reqBody) > 0 {
-		b, err := r.store.PutBlob("request", mediaType(ex.ReqHeader), scrub.Bytes(reqBody))
+		b, err := r.store.PutBlob("request", mediaType(ex.ReqHeader), scrub.Content(reqBody))
 		if err != nil {
 			return err //nolint:wrapcheck // session errors are already prefixed
 		}
 		blobs = append(blobs, b)
 	}
 	if len(respBody) > 0 {
-		b, err := r.store.PutBlob("response", mediaType(ex.RespHeader), scrub.Bytes(respBody))
+		b, err := r.store.PutBlob("response", mediaType(ex.RespHeader), scrub.Content(respBody))
 		if err != nil {
 			return err //nolint:wrapcheck // session errors are already prefixed
 		}

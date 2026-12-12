@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Optional masking of personal data in recorded content: `--redact-pii email,card,iban,ssn,phone,ip` (or `all`) and `--redact-config FILE` with your own regular expressions and JSON field names, on `record`, `proxy` and `mcp`. Off by default; applied before records are hashed, signed and encrypted. `--redact-model URL` lets a local detector service (for example GLiNER-PII, example script in `docs/examples/`) find personal data in free text; it must be on this machine, fails closed, and the start record names the model. [Redaction](docs/redaction.md).
+
+### Changed
+
+- `nocfort-adr version` now says which formats it reads (`nocfort-adr 0.2.0 (reads formats nocfort-adr/0.1 and nocfort-adr/0.2)`); it said only `format nocfort-adr/0.1`, which read as if 0.2 chains were refused.
+- The overhead benchmark (`scripts/bench.sh`, the `overhead` CI job) now fails if the normal-disk run loses any copy. Its queue is sized to hold every copy of the run, because the benchmark sends calls far faster than a real agent; the slow-disk run still checks that a full queue drops copies and counts them.
+
+## [0.2.0] - 2026-12-11
+
+The free verifier now reads NOCFort ADR 0.2, and the Go writer can emit it on request. Pansophical's own recordings are still written as 0.1.
+
+### Added
+
+- `nocfort-adr verify` and the `adr` package now read NOCFort ADR 0.2 chains (decision note 0022): `links`, `delegation` and `repro` members, and the `adr.erasure` record, with test vectors for each. A link that does not resolve is a warning, never damage; erasure markers are listed, not counted as damage; a chain never mixes 0.1 and 0.2 records.
+- `adr.WriterOptions.FormatVersion` chooses the format version a writer emits: `adr.Version` (0.1, the default) or `adr.VersionV02`. Only a 0.2 writer accepts `links`, `delegation`, `repro` and `Erasure`; a 0.1 writer still refuses them. `ChainState` now carries the chain's `Version`, and `ContinueWriter` keeps it, refusing a different one, so a chain never mixes versions. `pansophical` itself still records 0.1.
+- `nocfort-adr/SPEC-0.2-draft.md` (decision note 0022): the proposed 0.2 additions to the record format. The 0.1 specification is unchanged.
+
+### Changed
+
+- CI fails a pull request that adds a proprietary licence marker, depends on or imports another `github.com/nocfort-hq/` module, or adds a Go file without the Apache-2.0 header (`scripts/check-open-only.sh`).
+
+### Security
+
+- Built with Go 1.27.5 (was 1.27.4) and `golang.org/x/net` v0.64.0 (was v0.63.0).
+
 ## [0.1.0] - 2026-12-07
 
 First public release.

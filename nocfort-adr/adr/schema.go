@@ -5,6 +5,7 @@ package adr
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -270,7 +271,66 @@ var recordFields = []field{
 	req("sig", b64url("an Ed25519 (64-byte) or hybrid (4,691-byte) signature in base64url without padding", 86, 6255)),
 }
 
-var recordRule = object(recordFields...)
+// recordFieldsV02 is recordFields plus the optional members added in 0.2.
+var recordFieldsV02 = func() []field {
+	out := slices.Clone(recordFields)
+	i := slices.IndexFunc(out, func(f field) bool { return f.name == "body" })
+	extra := []field{
+		opt("links", array(0, object(
+			req("relation", enum(RelResultOf, RelFollows, RelSupersedes)),
+			req("id", str(1, 128)),
+			req("hash", hashStr),
+		))),
+		opt("delegation", array(0, object(
+			req("id", idStr),
+			req("type", enum("user", "agent", "service")),
+			req("verified", boolean()),
+		))),
+		opt("repro", object(
+			opt("reproducibility_class", enum(ReproExact, ReproReconstructed, ReproNone)),
+			opt("engine_build_digest", hashStr),
+			opt("policy_digest", hashStr),
+			opt("tokenizer_digest", hashStr),
+			opt("chat_template_digest", hashStr),
+			opt("environment_attestation", object(req("type", shortStr), req("digest", hashStr))),
+			opt("model", object(
+				req("id", shortStr),
+				opt("params", paramsRule()),
+				opt("request_hash", hashStr),
+				opt("body_hash", hashStr),
+			)),
+		)),
+	}
+	return slices.Insert(out, i, extra...)
+}()
+
+// paramsRule accepts an object whose values are strings or integers.
+func paramsRule() rule {
+	return func(path string, v any) error {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return fmt.Errorf("%s: must be an object", path)
+		}
+		for k, e := range m {
+			switch e.(type) {
+			case string, number:
+			default:
+				return fmt.Errorf("%s.%s: must be a string or an integer", path, k)
+			}
+			if n, ok := e.(number); ok {
+				if _, err := strconv.ParseInt(string(n), 10, 64); err != nil {
+					return fmt.Errorf("%s.%s: must be an integer", path, k)
+				}
+			}
+		}
+		return nil
+	}
+}
+
+var (
+	recordRule    = object(recordFields...)
+	recordRuleV02 = object(recordFieldsV02...)
+)
 
 // Bodies of reserved types are checked strictly (SPEC section 3.3).
 var reservedBodyRules = map[string]rule{
@@ -285,14 +345,37 @@ var reservedBodyRules = map[string]rule{
 	),
 }
 
-// validateTree checks a parsed record against SPEC section 3.
+// reservedBodyRulesV02 adds the types reserved from 0.2.
+var reservedBodyRulesV02 = map[string]rule{
+	TypeErasure: object(
+		req("erased", array(1, object(
+			req("hash", hashStr),
+			req("role", enum("request", "response", "stdout", "stderr", "other")),
+		))),
+		req("method", enum(ErasureDeleted, ErasureKeyDestroyed)),
+		req("reason", str(1, 4096)),
+		opt("request_ref", str(1, 256)),
+	),
+}
+
+// validateTree checks a parsed record against SPEC section 3 (0.1) or the
+// 0.2 additions, chosen by its "v" member.
 func validateTree(tree any) error {
-	if err := recordRule("record", tree); err != nil {
+	rr, bodies := recordRule, reservedBodyRules
+	if m, ok := tree.(map[string]any); ok && m["v"] == VersionV02 {
+		rr = recordRuleV02
+		bodies = maps.Clone(reservedBodyRules)
+		maps.Copy(bodies, reservedBodyRulesV02)
+	}
+	if err := rr("record", tree); err != nil {
 		return err
 	}
-	m, _ := tree.(map[string]any) // recordRule proved both assertions hold
+	m, _ := tree.(map[string]any) // the rule proved both assertions hold
 	t, _ := m["type"].(string)
-	if r, reserved := reservedBodyRules[t]; reserved {
+	if t == TypeErasure && m["v"] != VersionV02 {
+		return fmt.Errorf("record.type: %s is only defined from %s", t, VersionV02)
+	}
+	if r, reserved := bodies[t]; reserved {
 		body, ok := m["body"]
 		if !ok {
 			return fmt.Errorf("record.body: required for %s", t)

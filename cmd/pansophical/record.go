@@ -58,6 +58,7 @@ type sessionFlags struct {
 	encrypt                            encryptFlags
 	requireRecord                      bool
 	queue                              queueFlags
+	redact                             redactFlags
 	// requireDurable refuses an --out that would vanish with the container;
 	// durableCheck (set by the command, not a flag) warns about one
 	// (decision note 0012, G3).
@@ -170,6 +171,7 @@ func (s *sessionFlags) register(fs *flag.FlagSet) {
 	s.encrypt.register(fs)
 	fs.BoolVar(&s.requireRecord, "require-record", false, requireRecordHelp)
 	s.queue.register(fs)
+	s.redact.register(fs)
 	fs.BoolVar(&s.requireDurable, "require-durable-out", false, requireDurableHelp)
 }
 
@@ -205,6 +207,9 @@ var testHooks struct {
 // an earlier crashed run left in the same folder. Errors are ready to print
 // after the command name.
 func openRecording(s sessionFlags, stderr io.Writer) (*recording, error) {
+	if err := s.redact.apply(stderr); err != nil {
+		return nil, err
+	}
 	rotateEvery, err := parseAge(s.rotate)
 	if err != nil {
 		return nil, fmt.Errorf("--rotate: %w", err)
@@ -597,6 +602,7 @@ func runChild(argv []string, p *proxies, u upstreams, sess *session.Session, act
 		Body: map[string]any{
 			"command":        scrub.Args(argv),
 			"encryption":     encryptionInfo(sess),
+			"redaction":      scrub.Describe(),
 			"require_record": p.requireRecord,
 			"pid":            pid,
 			"os":             runtime.GOOS + "/" + runtime.GOARCH,

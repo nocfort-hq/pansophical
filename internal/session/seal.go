@@ -141,7 +141,7 @@ func chainTail(datas [][]byte) (adr.ChainState, bool, error) {
 	if last == nil {
 		return adr.ChainState{}, false, errors.New("no complete record to continue from")
 	}
-	return adr.ChainState{ChainID: last.ChainID, NextSeq: last.Seq + 1, LastHash: last.Hash, Part: part}, sealed, nil
+	return adr.ChainState{ChainID: last.ChainID, NextSeq: last.Seq + 1, LastHash: last.Hash, Part: part, Version: last.V}, sealed, nil
 }
 
 // tornBytes counts the bytes at the end of the last part that do not form

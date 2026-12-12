@@ -42,7 +42,7 @@ Tool calls are rebuilt from the model traffic, including tool-call pieces spread
 
 ## Secrets
 
-Before anything is written, Pansophical removes authentication headers (`Authorization`, `x-api-key`, `api-key`, `cookie`, `x-goog-api-key` and similar) and replaces known secret patterns in bodies, arguments and the command line (`sk-...`, `sk-ant-...`, bearer tokens, AWS access keys, GitHub and Slack tokens, private key blocks) with `[REDACTED:<kind>]`. Prompts and replies are otherwise kept in full, because seeing them is the point. They are encrypted on disk.
+Before anything is written, Pansophical removes authentication headers (`Authorization`, `x-api-key`, `api-key`, `cookie`, `x-goog-api-key` and similar) and replaces known secret patterns in bodies, arguments and the command line (`sk-...`, `sk-ant-...`, bearer tokens, AWS access keys, GitHub and Slack tokens, private key blocks) with `[REDACTED:<kind>]`. Prompts and replies are otherwise kept in full, because seeing them is the point. They are encrypted on disk. To mask personal data too (e-mail, cards, phone numbers, your own patterns), see [Redaction](redaction.md).
 
 ## Who a call is for
 

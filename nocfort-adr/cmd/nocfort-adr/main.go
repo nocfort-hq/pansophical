@@ -59,7 +59,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "verify":
 		return verify(args[1:], stdout, stderr)
 	case "version", "--version":
-		if _, err := fmt.Fprintf(stdout, "nocfort-adr %s (format %s)\n", version, adr.Version); err != nil {
+		if _, err := fmt.Fprintf(stdout, "nocfort-adr %s (reads formats %s and %s)\n", version, adr.Version, adr.VersionV02); err != nil {
 			return exitUsage
 		}
 		return exitOK
@@ -181,6 +181,12 @@ func printReport(w io.Writer, r *adr.Report, haveKeys bool) error {
 	}
 	fmt.Fprintf(&b, "signed by: %s, %s\n", orNone(strings.Join(r.Signers, ", ")), source)
 	fmt.Fprintf(&b, "producer: %s\n", orNone(strings.Join(r.Producers, ", ")))
+	if len(r.Erasures) > 0 {
+		b.WriteString("erasures (data outside the chain was deleted; the chain is unaffected):\n")
+		for _, e := range r.Erasures {
+			fmt.Fprintf(&b, "  seq %d: %d item(s), %s, %s\n", e.Seq, e.Count, e.Method, e.Reason)
+		}
+	}
 	if len(r.Problems) > 0 {
 		b.WriteString("problems:\n")
 		for _, f := range r.Problems {

@@ -159,6 +159,96 @@ func writeChainWith(t *testing.T, s Signer) []byte {
 	return buf.Bytes()
 }
 
+// linkMode says what the result record's link points at.
+type linkMode int
+
+const (
+	linkOK linkMode = iota
+	linkWrongHash
+	linkUnknownID
+)
+
+// writeV02 writes a 0.2 chain: a decision, its result, a hosted-model step
+// with delegation and repro members, an erasure marker, and the end record.
+// With split true the chain is cut after the decision, so the result record
+// starts a second part whose link points into the first.
+func writeV02(t *testing.T, key ed25519.PrivateKey, mode linkMode, split bool) (p1, p2 []byte) {
+	t.Helper()
+	s := vectorSigner(t, PrivateKey{Ed25519: key})
+	opts := vectorOptions()
+	opts.FormatVersion = VersionV02
+	var b1, b2 bytes.Buffer
+	w, err := NewWriter(&b1, s, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := &Actor{Type: "agent", ID: "refund-agent", Verified: false}
+	dec, err := w.Append(Event{
+		Type:   "example.decision",
+		Actor:  actor,
+		Tenant: &Tenant{ID: "tenant-acme", EndCustomer: "customer-7"},
+		Action: &Action{Kind: "tool_call", Name: "issue_refund", Target: "mcp:billing", ArgsRawHash: h(`{"order_id":"ORD-1001","amount":"49.99"}`)},
+		Decision: &Decision{
+			Outcome: "allow", Reason: "under the refund limit", PolicyVersion: "rules-7", PolicyLayer: "end_customer",
+		},
+		Delegation: []Delegate{{ID: "user-42", Type: "user", Verified: false}, {ID: "refund-agent", Type: "agent", Verified: false}},
+		Repro:      &Repro{Class: ReproExact, EngineBuildDigest: h("engine build 1"), PolicyDigest: h("policy bundle rules-7")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if split {
+		w, err = ContinueWriter(&b2, s, w.State(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := Link{Relation: RelResultOf, ID: dec.ID, Hash: dec.Hash}
+	switch mode {
+	case linkOK:
+	case linkWrongHash:
+		link.Hash = h("some other record")
+	case linkUnknownID:
+		link.ID = "01900000-0000-7000-8000-000000000000"
+	}
+	if _, err := w.Append(Event{
+		Type:        "example.result",
+		Actor:       actor,
+		Action:      &Action{Kind: "tool_call", Name: "issue_refund", Target: "mcp:billing"},
+		Decision:    &Decision{Outcome: "observed"},
+		Links:       []Link{link},
+		Correlation: &Correlation{RequestID: "req-1001"},
+		Body:        map[string]any{"status": 200, "bytes": 212, "duration_ms": 140},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Append(Event{
+		Type:     "example.model_call",
+		Actor:    actor,
+		Action:   &Action{Kind: "model_call", Name: "chat.completions", Target: "api.example-llm.test"},
+		Decision: &Decision{Outcome: "observed"},
+		Repro: &Repro{
+			Class:                  ReproExact,
+			TokenizerDigest:        h("tokenizer 1"),
+			ChatTemplateDigest:     h("chat template 1"),
+			EnvironmentAttestation: &Attestation{Type: "example-enclave", Digest: h("enclave measurement 1")},
+			Model:                  &ReproModel{ID: "example-model-1", Params: map[string]any{"temperature": "0.2", "max_tokens": 256}, RequestHash: h("request-2"), BodyHash: h("response-2")},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Erasure(ErasureBody{
+		Erased: []ErasedItem{{Hash: h("request-2"), Role: "request"}, {Hash: h("response-2"), Role: "response"}},
+		Method: ErasureDeleted, Reason: "subject_request", RequestRef: "dsr-2026-0007",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Seal(EndCompleted); err != nil {
+		t.Fatal(err)
+	}
+	return b1.Bytes(), b2.Bytes()
+}
+
 func writeTwoParts(t *testing.T, key ed25519.PrivateKey) ([]byte, []byte) {
 	t.Helper()
 	s, err := NewEd25519Signer(key)
@@ -397,9 +487,36 @@ func buildVectors(t *testing.T) (map[string][]byte, manifest) {
 	}()
 	hk := []string{"hybrid-key.pub"}
 
+	// NOCFort ADR 0.2 vectors.
+	v02, _ := writeV02(t, testKey, linkOK, false)
+	files["v02-valid.jsonl"] = v02
+	files["v02-link-hash-mismatch.jsonl"], _ = writeV02(t, testKey, linkWrongHash, false)
+	files["v02-link-unknown-id.jsonl"], _ = writeV02(t, testKey, linkUnknownID, false)
+	files["v02-split-part-1.jsonl"], files["v02-split-part-2.jsonl"] = writeV02(t, testKey, linkOK, true)
+	vl := lines(v02) // 0 start, 1 decision, 2 result, 3 model_call, 4 erasure, 5 end
+	vedit := func(i int, f func(string) string) []byte {
+		c := slices.Clone(vl)
+		c[i] = f(c[i])
+		return join(c)
+	}
+	mixed := slices.Clone(vl)
+	mixed[3] = l[1] // a 0.1 record inside a 0.2 chain
+	files["v02-mixed-versions.jsonl"] = join(mixed)
+	files["v02-bad-repro-class.jsonl"] = vedit(1, func(s string) string {
+		return replaceOnce(t, s, `"reproducibility_class":"exact"`, `"reproducibility_class":"maybe"`)
+	})
+	files["v02-erasure-no-items.jsonl"] = vedit(4, func(s string) string {
+		i := strings.Index(s, `"erased":[`)
+		j := strings.Index(s[i:], `],`) + i
+		return s[:i] + `"erased":[` + s[j:]
+	})
+	files["v01-with-links.jsonl"] = edit(1, func(s string) string {
+		return replaceOnce(t, s, `"body":`, `"links":[{"hash":"`+h("x")+`","id":"x","relation":"result_of"}],"body":`)
+	})
+
 	tk := []string{"test-key.pub"}
 	m := manifest{
-		Format: Version,
+		Format: Version + " and " + VersionV02,
 		Keys: []vectorKey{
 			{File: "test-key.pub", KID: KeyID(testPub), SeedText: testKeySeedText},
 			{File: "other-key.pub", KID: KeyID(otherPub), SeedText: otherKeySeedText},
@@ -441,6 +558,15 @@ func buildVectors(t *testing.T) (map[string][]byte, manifest) {
 			{Name: "hybrid-ed25519-half-bad", Description: "one bit of a record's Ed25519 half flipped; its ML-DSA half still verifies", Files: []string{"hybrid-ed25519-half-bad.jsonl"}, TrustedKeys: hk, Expect: "invalid", Problems: []string{CodeBadSignature}, Warnings: []string{WarnGap}},
 			{Name: "hybrid-mldsa-half-bad", Description: "one bit of a record's ML-DSA half flipped; its Ed25519 half still verifies", Files: []string{"hybrid-mldsa-half-bad.jsonl"}, TrustedKeys: hk, Expect: "invalid", Problems: []string{CodeBadSignature}, Warnings: []string{WarnGap}},
 			{Name: "hybrid-downgraded", Description: "the end record relabelled Ed25519, rehashed and signed with the Ed25519 half alone", Files: []string{"hybrid-downgraded.jsonl"}, TrustedKeys: hk, Expect: "invalid", Problems: []string{CodeAlgKeyMismatch}, Warnings: []string{WarnGap}},
+			{Name: "v02-valid", Description: "0.2 chain: decision, result linked to it, model step with delegation and repro members, erasure marker, end", Files: []string{"v02-valid.jsonl"}, TrustedKeys: tk, Expect: "verified"},
+			{Name: "v02-link-hash-mismatch", Description: "the result record's link names the decision's id with another record's hash", Files: []string{"v02-link-hash-mismatch.jsonl"}, TrustedKeys: tk, Expect: "warnings", Warnings: []string{WarnLinkHashMismatch}},
+			{Name: "v02-link-unknown-id", Description: "the result record's link names an id that is not in the chain", Files: []string{"v02-link-unknown-id.jsonl"}, TrustedKeys: tk, Expect: "warnings", Warnings: []string{WarnLinkUnresolved}},
+			{Name: "v02-split-parts", Description: "the 0.2 chain in two parts; the result record in part 2 links to the decision in part 1", Files: []string{"v02-split-part-1.jsonl", "v02-split-part-2.jsonl"}, TrustedKeys: tk, Expect: "verified"},
+			{Name: "v02-second-part-only", Description: "part 2 alone: the link cannot be checked, which is a warning and not damage", Files: []string{"v02-split-part-2.jsonl"}, TrustedKeys: tk, Expect: "warnings", Warnings: []string{WarnMissingStart, WarnLinkUnresolved}},
+			{Name: "v02-mixed-versions", Description: "a 0.1 record inside a 0.2 chain", Files: []string{"v02-mixed-versions.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeBadVersion, CodeSeqBreak}},
+			{Name: "v02-bad-repro-class", Description: "reproducibility_class outside the allowed values", Files: []string{"v02-bad-repro-class.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeInvalidRecord, CodeSeqBreak}, Warnings: []string{WarnLinkUnresolved}},
+			{Name: "v02-erasure-no-items", Description: "an adr.erasure record that names nothing", Files: []string{"v02-erasure-no-items.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeInvalidRecord, CodeSeqBreak}},
+			{Name: "v01-with-links", Description: "a 0.1 record carrying the 0.2 links member", Files: []string{"v01-with-links.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeInvalidRecord, CodeSeqBreak}, Warnings: []string{WarnGap}},
 			{Name: "hybrid-against-ed25519-key", Description: "the hybrid chain checked against an Ed25519-only key", Files: []string{"hybrid-valid.jsonl"}, TrustedKeys: tk, Expect: "invalid", Problems: []string{CodeUnknownKey}, Warnings: []string{WarnGap}},
 		},
 	}
