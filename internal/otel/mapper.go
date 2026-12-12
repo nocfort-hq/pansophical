@@ -322,7 +322,7 @@ func rawSpan(rs *tracepb.ResourceSpans, ss *tracepb.ScopeSpans, sp *tracepb.Span
 	if err != nil {
 		return nil
 	}
-	return scrub.Bytes(b)
+	return scrub.Content(b)
 }
 
 func correlation(sp *tracepb.Span) *adr.Correlation {
@@ -363,9 +363,10 @@ func setInt(body map[string]any, k, v string) {
 	}
 }
 
-// clean scrubs secrets, makes s valid UTF-8 and cuts it to n bytes.
+// clean scrubs secrets and any switched-on PII rules, makes s valid UTF-8 and
+// cuts it to n bytes.
 func clean(s string, n int) string {
-	s = strings.ToValidUTF8(scrub.String(s), "�")
+	s = strings.ToValidUTF8(scrub.ContentString(s), "�")
 	if len(s) <= n {
 		return s
 	}

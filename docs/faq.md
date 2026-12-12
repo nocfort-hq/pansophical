@@ -13,7 +13,7 @@ No. No telemetry, no update check, no account. The only network traffic is your 
 They pass through the proxy to the provider. They are removed before anything is written, along with other known secret patterns.
 
 **Why are recordings encrypted by default?**
-Prompts and replies often hold customer data. Encryption protects copies that leave the machine: backups, shared folders, a lost disk. For real separation, record with only the public key ([Keys and encryption](keys.md)).
+Prompts and replies often hold customer data. Encryption protects copies that leave the machine: backups, shared folders, a lost disk. For real separation, record with only the public key ([Keys and encryption](keys.md)). To mask personal data in what is recorded, see [Redaction](redaction.md).
 
 **Can I pause a recording?**
 No, on purpose. A record that can be paused can't be trusted by an auditor. Stop the process to end a recording cleanly, and start again for a new one, so any gap is visible.
