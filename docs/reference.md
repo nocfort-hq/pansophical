@@ -48,6 +48,7 @@ Every command prints its own flags with `-h`. Flags take one dash or two (`-out`
 | `--no-otel` | Don't receive OpenTelemetry traces; leave the app's OTLP settings alone |
 | `--redact-pii KINDS` | Also mask personal data in recorded content: `email`, `card`, `iban`, `ssn`, `phone`, `ip`, or `all` (also `$PANSOPHICAL_REDACT_PII`; [Redaction](redaction.md)) |
 | `--redact-config FILE` | YAML with your own patterns and JSON field names to mask (also `$PANSOPHICAL_REDACT_CONFIG`) |
+| `--redact-model URL` | A local detector service (a model such as GLiNER-PII) that names personal data to mask; also `--redact-model-labels`, `--redact-model-sha256`, `--redact-model-remote` ([Redaction](redaction.md)) |
 | `--identity-header NAME` | Request header that names who a call is for (repeatable; also `$PANSOPHICAL_IDENTITY_HEADERS`) |
 
 Exit codes: your command's code, 128 + signal if it was killed, 127 if it couldn't start, 2 for usage errors.
@@ -136,5 +137,5 @@ Exit codes: 0 ready (or recorded from traces), 1 a change is needed, 2 usage err
 | `PANSOPHICAL_ENCRYPT_TO` | `record`, `proxy`, `mcp` | Recording public key to encrypt to |
 | `PANSOPHICAL_DECRYPT_KEY` | readers | Recording private keys, separated like `PATH` |
 | `PANSOPHICAL_IDENTITY_HEADERS` | `record`, `proxy` | Headers naming who a call is for, comma-separated |
-| `PANSOPHICAL_REDACT_PII`, `PANSOPHICAL_REDACT_CONFIG` | `record`, `proxy`, `mcp` | Same as `--redact-pii` and `--redact-config` |
+| `PANSOPHICAL_REDACT_PII`, `PANSOPHICAL_REDACT_CONFIG`, `PANSOPHICAL_REDACT_MODEL` | `record`, `proxy`, `mcp` | Same as `--redact-pii`, `--redact-config` and `--redact-model` |
 | `PANSOPHICAL_PARENT_SESSION` | `mcp` (set by `record`) | Links an MCP recording to the `record` run that started it |

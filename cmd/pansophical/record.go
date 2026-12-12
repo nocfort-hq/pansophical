@@ -602,6 +602,7 @@ func runChild(argv []string, p *proxies, u upstreams, sess *session.Session, act
 		Body: map[string]any{
 			"command":        scrub.Args(argv),
 			"encryption":     encryptionInfo(sess),
+			"redaction":      scrub.Describe(),
 			"require_record": p.requireRecord,
 			"pid":            pid,
 			"os":             runtime.GOOS + "/" + runtime.GOARCH,

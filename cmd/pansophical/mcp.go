@@ -121,7 +121,7 @@ func checkLoopback(addr string) error {
 }
 
 func mcpStart(sess *session.Session, mode string, extra map[string]any) error {
-	body := map[string]any{"mode": mode, "os": runtime.GOOS + "/" + runtime.GOARCH, "encryption": encryptionInfo(sess)}
+	body := map[string]any{"mode": mode, "os": runtime.GOOS + "/" + runtime.GOARCH, "encryption": encryptionInfo(sess), "redaction": scrub.Describe()}
 	if p := os.Getenv(parentSessionEnv); p != "" {
 		body["parent_session"] = truncateID(scrub.String(p))
 	}

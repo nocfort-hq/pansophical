@@ -42,9 +42,45 @@ fields: [patient_name, dob]   # JSON keys whose value is always masked
 
 On start, Pansophical prints `redacting also: ...` with what is on.
 
+## Model-based detection (a detector service)
+
+Patterns cannot find a name or an address written in free text. For that, Pansophical can ask a **detector**: a small HTTP service on your machine that runs a model and says which parts of a text are personal data. Pansophical does not ship a model, so the binary stays small and static, and nothing is downloaded unless you start a detector yourself.
+
+```sh
+pip install gliner
+python3 docs/examples/gliner-detector.py        # GLiNER-PII, Apache-2.0, about 200 MB, listens on 127.0.0.1:8787
+pansophical record --redact-model http://127.0.0.1:8787 -- python agent.py
+```
+
+`docs/examples/gliner-detector.py` runs [GLiNER-PII](https://huggingface.co/knowledgator/gliner-pii-base-v1.0). It is an example: any service that speaks this protocol works.
+
+| Flag | Meaning |
+|---|---|
+| `--redact-model URL` | The detector (also `$PANSOPHICAL_REDACT_MODEL`, or `model: {url: ...}` in the config file) |
+| `--redact-model-labels a,b` | Mask only these labels (default: every label the detector returns) |
+| `--redact-model-sha256 HASH` | Refuse to start unless the detector reports this model hash |
+| `--redact-model-remote` | Allow a detector that is not on this machine |
+
+**The protocol.**
+
+```text
+GET  {url}/info    -> {"name": "...", "version": "...", "sha256": "..."}
+POST {url}/detect  {"text": "..."} -> {"entities": [{"start": 3, "end": 15, "label": "person"}]}
+```
+
+`start` and `end` count characters (code points), `end` excluded. A label becomes `[REDACTED:<label>]`. The model sees the raw recorded payload, JSON and all, in pieces of up to 8000 bytes. A name that straddles a cut can be missed.
+
+**What Pansophical guarantees around it.**
+- **The text stays on this machine.** The detector must be on a loopback address unless you pass `--redact-model-remote`, because the text sent to it is the data being protected.
+- **It fails closed.** If the detector is unreachable at start, the command stops. If it fails during a run, the affected content is replaced by `[REDACTED:detector_error]` and a warning is printed, never recorded unmasked.
+- **The recording says which model masked it.** The start record carries `redaction`, for example `model knowledgator/gliner-pii-base-v1.0 gliner sha256:...`. With `--redact-model-sha256` Pansophical refuses a detector whose model differs. Without a hash it warns that the model cannot be checked.
+- **Verification is unaffected.** Masking happens before records are hashed and signed. Masking by a model is not reproducible, so it is not part of what `verify` checks; the recorded text is what was signed.
+
+**Limits.** A model misses some personal data and flags some that is not; GLiNER-PII's own benchmark reports about 81% F1 on synthetic data, and that is not a guarantee on yours. It adds latency to every recorded payload, off the agent's request path. Treat it as one more layer, not a guarantee.
+
 ## What this does not do
 
-This is pattern matching, not understanding. It will not find a name, an address or a diagnosis written in free text, and a pattern misses what it does not describe. It is best-effort: do not treat it as a guarantee that no personal data is recorded. For data you cannot let into a recording at all, keep it out of the prompt, or share only `--redact` reports ([Reports](report.md)).
+Patterns and fields are matching, not understanding. They will not find a name, an address or a diagnosis written in free text; a detector model can, but not reliably. It is best-effort: do not treat it as a guarantee that no personal data is recorded. For data you cannot let into a recording at all, keep it out of the prompt, or share only `--redact` reports ([Reports](report.md)).
 
 Turning every kind on scans each payload several times, about 10 MB/s in our benchmark. Recording happens off the request path, but a very busy recorder may need a larger `--queue-size`.
 

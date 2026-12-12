@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- Optional masking of personal data in recorded content: `--redact-pii email,card,iban,ssn,phone,ip` (or `all`) and `--redact-config FILE` with your own regular expressions and JSON field names, on `record`, `proxy` and `mcp`. Off by default; applied before records are hashed, signed and encrypted. [Redaction](docs/redaction.md).
+- Optional masking of personal data in recorded content: `--redact-pii email,card,iban,ssn,phone,ip` (or `all`) and `--redact-config FILE` with your own regular expressions and JSON field names, on `record`, `proxy` and `mcp`. Off by default; applied before records are hashed, signed and encrypted. `--redact-model URL` lets a local detector service (for example GLiNER-PII, example script in `docs/examples/`) find personal data in free text; it must be on this machine, fails closed, and the start record names the model. [Redaction](docs/redaction.md).
 
 ### Changed
 
