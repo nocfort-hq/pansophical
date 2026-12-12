@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-12
+
 ### Fixed
 
 - `--redact-pii` and `--redact-config` now also mask the arguments of tool calls (`pansophical.tool_requested`) and the error text of MCP responses. In 0.3.0 these two fields kept the original text.
