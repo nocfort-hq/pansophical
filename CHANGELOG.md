@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Optional masking of personal data in recorded content: `--redact-pii email,card,iban,ssn,phone,ip` (or `all`) and `--redact-config FILE` with your own regular expressions and JSON field names, on `record`, `proxy` and `mcp`. Off by default; applied before records are hashed, signed and encrypted. [Redaction](docs/redaction.md).
+
 ### Changed
 
 - `nocfort-adr version` now says which formats it reads (`nocfort-adr 0.2.0 (reads formats nocfort-adr/0.1 and nocfort-adr/0.2)`); it said only `format nocfort-adr/0.1`, which read as if 0.2 chains were refused.
