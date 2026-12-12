@@ -8,7 +8,7 @@
 # %LOCALAPPDATA%\Programs\pansophical. It needs no administrator rights and
 # sends nothing anywhere.
 #
-#   PANSOPHICAL_VERSION       install this version, for example v0.3.0 (default: latest)
+#   PANSOPHICAL_VERSION       install this version, for example v0.3.1 (default: latest)
 #   PANSOPHICAL_INSTALL_DIR   install here
 #   PANSOPHICAL_BASE_URL      download from here instead of GitHub (tests, mirrors)
 
