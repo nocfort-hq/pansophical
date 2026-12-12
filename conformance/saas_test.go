@@ -382,10 +382,13 @@ func filesWith(t *testing.T, dir, s string) []string {
 			return err
 		}
 		b, err := os.ReadFile(p) //nolint:gosec // a test reading its own temp folder
-		if err == nil && strings.Contains(string(b), s) {
+		if err != nil {
+			return fmt.Errorf("read %s: %w", p, err)
+		}
+		if strings.Contains(string(b), s) {
 			found = append(found, p)
 		}
-		return err
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -425,13 +428,13 @@ func TestKeyedModelRoutesByConversation(t *testing.T) {
 	srv := httptest.NewServer(k)
 	defer srv.Close()
 	ask := func(conv string) (int, string) {
-		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[]}`))
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[]}`))
 		req.Header.Set("X-Conversation", conv)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
