@@ -44,9 +44,9 @@ const maxConfigBytes = 1 << 20
 // not silently turn redaction off.
 func LoadConfig(path string) (Config, error) {
 	var c Config
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // path chosen by the user
 	if err != nil {
-		return c, err
+		return c, fmt.Errorf("read %s: %w", path, err)
 	}
 	if len(b) > maxConfigBytes {
 		return c, fmt.Errorf("%s: larger than %d bytes", path, maxConfigBytes)
@@ -112,9 +112,9 @@ func Compile(cfg Config, kinds []string) (*Rules, error) {
 	seen := map[string]bool{}
 	for _, k := range append(append([]string{}, cfg.PII...), kinds...) {
 		k = strings.ToLower(strings.TrimSpace(k))
-		switch {
-		case k == "":
-		case k == "all":
+		switch k {
+		case "":
+		case "all":
 			for _, name := range PIIKinds() {
 				if !seen[name] {
 					seen[name] = true
