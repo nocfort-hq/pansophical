@@ -65,7 +65,7 @@ func benchAgent() int {
 		return time.Since(start), err
 	}
 	times := map[string][]int64{}
-	for i := -20; i < n; i++ { // 20 calls of each kind to warm up
+	for i := -benchWarmup; i < n; i++ {
 		for _, kind := range strings.Fields(benchKinds) {
 			order := []int{0, 1}
 			if i%2 != 0 {
@@ -98,6 +98,10 @@ func benchAgent() int {
 // benchFile is where benchAgent writes its times, in PANSOPHICAL_BENCH_OUT.
 const benchFile = "bench.json"
 
+// benchWarmup is how many calls of each kind benchAgent makes, each way,
+// before it starts timing.
+const benchWarmup = 20
+
 func writeIn(dir, name string, data []byte) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -111,6 +115,12 @@ func percentile(ns []int64, p float64) time.Duration {
 	s := slices.Clone(ns)
 	slices.Sort(s)
 	return time.Duration(s[max(0, int(math.Ceil(p*float64(len(s))))-1)])
+}
+
+// normalDiskQueue is a queue that holds every call benchAgent sends through
+// record (its warm-up calls included), so on a normal disk none is dropped.
+func normalDiskQueue(calls int) int {
+	return max(recorder.DefaultQueueSize, len(strings.Fields(benchKinds))*(calls+benchWarmup)+64)
 }
 
 func envInt(name string, def int) int {
@@ -151,7 +161,12 @@ type benchRun struct {
 
 // runBench runs `record` around benchAgent. With a slow disk, every part
 // write takes 200 ms until the agent is done, so the recorder's queue is
-// held full for most of the run.
+// held full for most of the run. On a normal disk the queue is made big
+// enough for every call the agent makes: the agent sends calls back to back,
+// faster than the recorder signs and writes them (about 2,000 a second, against
+// about 1,300 on the maintainer's Mac), so with the default queue the burst alone
+// would overflow it. The copies then wait and are written before record
+// exits, and a gap on a normal disk means a call was really lost.
 func runBench(t *testing.T, calls int, slow bool) benchRun {
 	t.Helper()
 	home := t.TempDir()
@@ -186,7 +201,11 @@ func runBench(t *testing.T, calls int, slow bool) benchRun {
 	stop := make(chan struct{})
 	peak := peakMemory(stop)
 	var stderr bytes.Buffer
-	code := run([]string{"record", "--out", filepath.Join(home, "sessions"), "--no-report", "--no-otel", "--", os.Args[0]}, io.Discard, &stderr)
+	args := []string{"record", "--out", filepath.Join(home, "sessions"), "--no-report", "--no-otel"}
+	if !slow {
+		args = append(args, "--queue-size", strconv.Itoa(normalDiskQueue(calls)))
+	}
+	code := run(append(args, "--", os.Args[0]), io.Discard, &stderr)
 	agentDone.Store(true)
 	close(stop)
 	if code != 0 {
@@ -250,6 +269,9 @@ func TestOverheadBudget(t *testing.T) {
 			}
 			if tc.slow && !strings.Contains(r.stderr, "could not be recorded") {
 				t.Errorf("the queue never filled on the slow disk:\n%s", r.stderr)
+			}
+			if !tc.slow && strings.Contains(r.stderr, "could not be recorded") {
+				t.Errorf("calls were lost on a normal disk with a queue big enough for all of them; every call must be recorded:\n%s", r.stderr)
 			}
 		})
 	}
