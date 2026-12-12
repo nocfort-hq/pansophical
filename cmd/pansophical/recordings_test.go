@@ -163,6 +163,13 @@ func TestEncryptionOptions(t *testing.T) {
 	if !bytes.Contains(partText(t, plain, 0), []byte(`"encryption":"off"`)) {
 		t.Error("process_start does not say encryption is off")
 	}
+	if !bytes.Contains(partText(t, plain, 0), []byte(`"redaction":"off"`)) {
+		t.Error("process_start does not say redaction is off")
+	}
+	redacted, _ := recordQuiet(t, out, "--no-encrypt", "--redact-pii", "email,card")
+	if !bytes.Contains(partText(t, redacted, 0), []byte(`"redaction":"email, credit_card"`)) {
+		t.Errorf("process_start does not name the redaction in use:\n%s", partText(t, redacted, 0))
+	}
 	var e bytes.Buffer
 	if code := run([]string{"record", "--no-encrypt", "--encrypt-to", "x.pub", "--", "true"}, io.Discard, &e); code != exitUsage {
 		t.Errorf("--no-encrypt with --encrypt-to = %d", code)

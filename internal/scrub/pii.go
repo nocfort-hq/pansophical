@@ -29,6 +29,15 @@ type Config struct {
 	PII      []string       `yaml:"pii"`
 	Patterns []NamedPattern `yaml:"patterns"`
 	Fields   []string       `yaml:"fields"`
+	Model    ModelConfig    `yaml:"model"`
+}
+
+// ModelConfig points at a detector service (docs/redaction.md).
+type ModelConfig struct {
+	URL         string   `yaml:"url"`
+	Labels      []string `yaml:"labels"`
+	SHA256      string   `yaml:"sha256"`
+	AllowRemote bool     `yaml:"allow_remote"`
 }
 
 // NamedPattern is one custom regular expression (Go RE2 syntax).
@@ -103,12 +112,13 @@ type Rules struct {
 	builtins []builtin
 	custom   []customRule
 	fields   []fieldRule
+	detector *Detector
 }
 
 // Compile builds Rules from a Config and a list of built-in kinds (from
 // --redact-pii). It returns nil Rules when nothing is asked for.
-func Compile(cfg Config, kinds []string) (*Rules, error) {
-	r := &Rules{}
+func Compile(cfg Config, kinds []string, det *Detector) (*Rules, error) {
+	r := &Rules{detector: det}
 	seen := map[string]bool{}
 	for _, k := range append(append([]string{}, cfg.PII...), kinds...) {
 		k = strings.ToLower(strings.TrimSpace(k))
@@ -162,7 +172,7 @@ func Compile(cfg Config, kinds []string) (*Rules, error) {
 			escaped: regexp.MustCompile(`(?i)(\\"` + q + `\\"\s*:\s*)(?:\\"(?:[^\\"]|\\[^"])*\\"|-?[0-9][^,}\]\s\\]*|true|false|null)`),
 		})
 	}
-	if len(r.builtins)+len(r.custom)+len(r.fields) == 0 {
+	if len(r.builtins)+len(r.custom)+len(r.fields) == 0 && det == nil {
 		return nil, nil
 	}
 	return r, nil
@@ -183,10 +193,22 @@ func (r *Rules) Active() string {
 	if len(r.fields) > 0 {
 		parts = append(parts, fmt.Sprintf("%d JSON field(s)", len(r.fields)))
 	}
+	if r.detector != nil {
+		parts = append(parts, "model "+r.detector.Info().String())
+	}
 	return strings.Join(parts, ", ")
 }
 
 var active atomic.Pointer[Rules]
+
+// Describe says what content redaction is on, for the start record of a
+// recording: "off", or the list Active gives.
+func Describe() string {
+	if r := active.Load(); r != nil {
+		return r.Active()
+	}
+	return "off"
+}
 
 // SetRules switches content redaction on (or, with nil, off) for Content and
 // ContentString. Call it once at start-up.
@@ -239,6 +261,10 @@ func (r *Rules) apply(b []byte) []byte {
 			}
 			return m
 		})
+	}
+	if r.detector != nil {
+		// Last, on text the cheaper rules have already shortened.
+		b = r.detector.Mask(b)
 	}
 	return b
 }
