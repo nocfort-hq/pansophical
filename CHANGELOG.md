@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- `--redact-pii` and `--redact-config` now also mask the arguments of tool calls (`pansophical.tool_requested`) and the error text of MCP responses. In 0.3.0 these two fields kept the original text.
+
 ## [0.3.0] - 2026-12-12
 
 Optional redaction of personal data in recordings: built-in kinds, your own patterns and fields, and a hook for a local detector model. Nothing changes unless you turn it on.
