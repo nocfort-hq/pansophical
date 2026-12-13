@@ -4,4 +4,4 @@
 litellm==1.112.2
 # Indirect packages with published advisories, pinned to fixed versions (note 0019).
 httpx2==2.18.0
-httpcore2==2.18.0
+httpcore2==2.18.1
